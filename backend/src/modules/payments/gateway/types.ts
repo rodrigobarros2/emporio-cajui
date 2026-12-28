@@ -10,6 +10,8 @@ export interface CreatePixChargeInput {
   subject: string;
   description: string;
   notifyUrl: string;
+  /** Para onde a pessoa volta depois de pagar em uma página hospedada pela gateway. */
+  returnUrl: string;
   customer: {
     id: string;
     name: string;

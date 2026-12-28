@@ -55,6 +55,7 @@ export function createGateway(env: Env): PaymentGateway {
     appId: env.PAGSMILE_APP_ID!,
     securityKey: env.PAGSMILE_SECURITY_KEY!,
     timeoutMs: env.PAGSMILE_TIMEOUT_MS,
+    integration: env.PAGSMILE_INTEGRATION,
   });
 }
 
@@ -108,6 +109,7 @@ export function buildApp(options: AppOptions): BuiltApp {
     gateway,
     logger,
     publicApiUrl: env.PUBLIC_API_URL,
+    frontendUrl: env.FRONTEND_URL.split(',')[0]!.trim(),
     expectedAppId: gateway.name === 'pagsmile' ? env.PAGSMILE_APP_ID : undefined,
   });
   const auth = new AuthService(db, env.JWT_SECRET);

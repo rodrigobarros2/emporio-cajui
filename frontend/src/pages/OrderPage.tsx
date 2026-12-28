@@ -182,7 +182,10 @@ export function OrderPage() {
               <p>{order.payment?.failureReason ?? 'A cobrança foi recusada.'}</p>
               <p className="mt-1">Nenhum valor foi cobrado. Você pode gerar um novo PIX para este pedido.</p>
               <RetryButton pending={startPayment.isPending} onClick={() => startPayment.mutate()} />
-              {startPayment.isError && <p className="mt-2 text-sm font-semibold text-caju">{errorMessage(startPayment.error)}</p>}
+              {/* Só mostra o erro da nova tentativa se ele trouxer informação diferente da já exibida. */}
+              {startPayment.isError && errorMessage(startPayment.error) !== order.payment?.failureReason && (
+                <p className="mt-2 text-sm font-semibold text-caju">{errorMessage(startPayment.error)}</p>
+              )}
             </StatusBlock>
           ) : view === 'expired' ? (
             <StatusBlock
@@ -355,9 +358,14 @@ function AwaitingPayment(props: {
           </div>
         </>
       ) : payment.payUrl ? (
-        <a href={payment.payUrl} target="_blank" rel="noreferrer" className="btn btn-destaque mt-5">
-          Abrir página de pagamento
-        </a>
+        <>
+          <p className="mt-4 max-w-sm text-sm">
+            O pagamento é feito em uma página segura da Pagsmile. Depois de pagar, você volta para este pedido.
+          </p>
+          <a href={payment.payUrl} className="btn btn-destaque mt-4 w-full">
+            Ir para a página de pagamento
+          </a>
+        </>
       ) : null}
 
       <button type="button" className="btn btn-contorno mt-3 w-full" onClick={props.onCheck} disabled={props.checking}>

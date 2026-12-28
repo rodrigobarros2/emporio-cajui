@@ -25,6 +25,8 @@ export interface PaymentsServiceDeps {
   logger: Logger;
   /** URL pública da API, base da notify_url. */
   publicApiUrl: string;
+  /** Endereço da loja, para onde a pessoa volta depois de pagar fora do site. */
+  frontendUrl: string;
   /** app_id esperado nas notificações (quando a gateway real está em uso). */
   expectedAppId?: string;
   now?: () => Date;
@@ -133,6 +135,7 @@ export class PaymentsService {
         subject: `Pedido ${shortCode(order.id)} - Empório Cajuí`,
         description,
         notifyUrl: new URL('/api/webhooks/pagsmile', this.deps.publicApiUrl).toString(),
+        returnUrl: new URL(`/pedidos/${order.id}`, this.deps.frontendUrl).toString(),
         customer: {
           id: order.id,
           name: order.customerName,

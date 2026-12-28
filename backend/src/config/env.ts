@@ -31,6 +31,8 @@ const envSchema = z
     PAGSMILE_SECURITY_KEY: z.string().optional(),
     /** Segredo usado no HMAC dos webhooks. Se vazio, usa a PAGSMILE_SECURITY_KEY. */
     PAGSMILE_WEBHOOK_SECRET: z.string().optional(),
+    /** "pix" = API direta com QR na nossa tela; "checkout" = página de pagamento da Pagsmile. */
+    PAGSMILE_INTEGRATION: z.enum(['pix', 'checkout']).default('pix'),
     PAGSMILE_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
     /** Diferença máxima aceita entre o timestamp do webhook e o relógio do servidor. */
     WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().positive().default(300),

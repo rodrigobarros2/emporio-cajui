@@ -7,13 +7,17 @@ import { GatewayError } from '../src/shared/errors.js';
  * (URL, autenticação, corpo) e como interpretamos as respostas documentadas.
  * Não chama a rede.
  */
-function createGateway(respond: (url: URL, init: RequestInit) => Response | Promise<Response>) {
+function createGateway(
+  respond: (url: URL, init: RequestInit) => Response | Promise<Response>,
+  integration: 'pix' | 'checkout' = 'pix',
+) {
   const calls: Array<{ url: URL; init: RequestInit; body: any }> = [];
   const gateway = new PagsmileGateway({
     baseUrl: 'https://gateway-test.pagsmile.com',
     appId: 'app123',
     securityKey: 'key456',
     timeoutMs: 1000,
+    integration,
     now: () => new Date('2026-12-28T15:04:05.678Z'),
     fetch: (async (input: URL, init: RequestInit) => {
       calls.push({ url: input, init, body: JSON.parse(String(init.body)) });
@@ -32,6 +36,7 @@ const chargeInput = {
   subject: 'Pedido ABC',
   description: '2x Cajuína',
   notifyUrl: 'https://api.exemplo.com/api/webhooks/pagsmile',
+  returnUrl: 'https://loja.exemplo.com/pedidos/123',
   customer: { id: 'buyer-1', name: 'Maria da Silva', email: 'maria@example.com', phone: '89999991234', document: '52998224725' },
 };
 
@@ -80,6 +85,38 @@ describe('PagsmileGateway', () => {
       pixQrImage: 'data:image/png;base64,AAAA',
       payUrl: 'https://checkout.exemplo/pay',
     });
+  });
+
+  it('no modo checkout, cria a cobrança em /trade/create e devolve a página de pagamento com retorno à loja', async () => {
+    const { gateway, calls } = createGateway(
+      () =>
+        json({
+          code: '10000',
+          msg: 'Success',
+          trade_no: '2026122800002',
+          out_trade_no: 'abc123',
+          web_url: 'https://checkout-test.pagsmile.com?prepay_id=xyz',
+          prepay_id: 'xyz',
+        }),
+      'checkout',
+    );
+
+    const charge = await gateway.createPixCharge(chargeInput);
+
+    expect(calls[0]!.url.pathname).toBe('/trade/create');
+    expect(calls[0]!.body).toMatchObject({
+      trade_type: 'WEB',
+      method: 'PIX',
+      order_amount: '42.70',
+      regions: ['BRA'],
+      return_url: 'https://loja.exemplo.com/pedidos/123',
+    });
+    expect(charge.pixCode).toBeNull();
+    expect(charge.providerStatus).toBe('INITIAL');
+    const payUrl = new URL(charge.payUrl!);
+    expect(payUrl.host).toBe('checkout-test.pagsmile.com');
+    expect(payUrl.searchParams.get('prepay_id')).toBe('xyz');
+    expect(payUrl.searchParams.get('return_url')).toBe('https://loja.exemplo.com/pedidos/123');
   });
 
   it('consulta o estado em /trade/query e converte o valor para centavos', async () => {

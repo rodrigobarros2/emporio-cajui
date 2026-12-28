@@ -8,6 +8,14 @@ export interface PagsmileConfig {
   appId: string;
   securityKey: string;
   timeoutMs: number;
+  /**
+   * Forma de integração:
+   * - "pix": API direta (`/trade/pay`). O QR code aparece na nossa própria tela.
+   * - "checkout": página de pagamento hospedada pela Pagsmile (`/trade/create`).
+   *   Usada quando o app da Pagsmile não tem a API direta habilitada, caso em
+   *   que `/trade/pay` responde "trade type restricted".
+   */
+  integration: 'pix' | 'checkout';
   /** Injetável para testes. */
   fetch?: typeof fetch;
   now?: () => Date;
@@ -21,6 +29,12 @@ const baseResponseSchema = z.looseObject({
   msg: z.string().optional(),
   sub_code: z.string().optional(),
   sub_msg: z.string().optional(),
+});
+
+const createResponseSchema = baseResponseSchema.extend({
+  trade_no: z.string(),
+  web_url: z.string().min(1),
+  prepay_id: z.string().nullish(),
 });
 
 const payResponseSchema = baseResponseSchema.extend({
@@ -65,6 +79,50 @@ export class PagsmileGateway implements PaymentGateway {
   }
 
   async createPixCharge(input: CreatePixChargeInput): Promise<PixCharge> {
+    return this.config.integration === 'checkout' ? this.createHostedCheckout(input) : this.createDirectPix(input);
+  }
+
+  /**
+   * Página de pagamento hospedada: a Pagsmile devolve uma `web_url` e a pessoa
+   * paga lá. O `return_url` traz a pessoa de volta para a tela do pedido.
+   * Documentação: https://docs.pagsmile.com/payin/checkout-page/general
+   */
+  private async createHostedCheckout(input: CreatePixChargeInput): Promise<PixCharge> {
+    const body = {
+      app_id: this.config.appId,
+      method: 'PIX',
+      trade_type: 'WEB',
+      out_trade_no: input.outTradeNo,
+      notify_url: input.notifyUrl,
+      return_url: input.returnUrl,
+      timestamp: formatPagsmileTimestamp(this.now()),
+      subject: input.subject.slice(0, 128),
+      content: (input.description || input.subject).slice(0, 255),
+      order_amount: centsToDecimalString(input.amountCents),
+      order_currency: 'BRL',
+      buyer_id: input.customer.id,
+      regions: ['BRA'],
+      customer: {
+        name: input.customer.name,
+        email: input.customer.email,
+        phone: input.customer.phone,
+        identify: { type: 'CPF', number: input.customer.document },
+      },
+    };
+
+    const data = await this.post('/trade/create', body, createResponseSchema);
+    const payUrl = new URL(data.web_url);
+    payUrl.searchParams.set('return_url', input.returnUrl);
+    return {
+      providerTradeNo: data.trade_no,
+      providerStatus: 'INITIAL',
+      pixCode: null,
+      pixQrImage: null,
+      payUrl: payUrl.toString(),
+    };
+  }
+
+  private async createDirectPix(input: CreatePixChargeInput): Promise<PixCharge> {
     const body = {
       app_id: this.config.appId,
       method: 'PIX',

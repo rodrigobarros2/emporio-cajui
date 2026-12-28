@@ -158,6 +158,7 @@ Os arquivos `.env` não vão para o Git; `backend/.env.example` e `frontend/.env
 | `PAGSMILE_APP_ID` | com `pagsmile` | | App ID do sandbox. |
 | `PAGSMILE_SECURITY_KEY` | com `pagsmile` | | Chave de segurança do sandbox. |
 | `PAGSMILE_WEBHOOK_SECRET` | não | usa a `SECURITY_KEY` | Segredo do HMAC dos webhooks. |
+| `PAGSMILE_INTEGRATION` | não | `pix` | `pix` (API direta, QR na tela da loja) ou `checkout` (página de pagamento da Pagsmile). |
 | `PAGSMILE_TIMEOUT_MS` | não | `10000` | Tempo máximo de espera por resposta da gateway. |
 | `WEBHOOK_TOLERANCE_SECONDS` | não | `300` | Janela aceita para o timestamp do webhook. |
 | `LOG_LEVEL` | não | `info` | Nível dos logs. |
@@ -178,11 +179,21 @@ Endpoints da Pagsmile usados, conforme a [documentação oficial](https://docs.p
 
 | Uso | Endpoint | Onde está no código |
 | --- | --- | --- |
-| Criar cobrança PIX | `POST /trade/pay` | `gateway/pagsmile.ts` → `createPixCharge` |
+| Criar cobrança PIX (API direta) | `POST /trade/pay` | `gateway/pagsmile.ts` → `createDirectPix` |
+| Criar cobrança PIX (página de pagamento) | `POST /trade/create` | `gateway/pagsmile.ts` → `createHostedCheckout` |
 | Consultar cobrança | `POST /trade/query` | `gateway/pagsmile.ts` → `getCharge` |
 | Receber notificação | `POST {PUBLIC_API_URL}/api/webhooks/pagsmile` | `gateway/pagsmile-webhook.ts` e `http/routes.ts` |
 
 A autenticação é `Authorization: Basic base64(app_id:security_key)`, montada apenas no backend.
+
+### Dois modos de integração
+
+A Pagsmile habilita a API direta por aplicativo. Um app sem essa permissão recebe `trade type restricted` em `/trade/pay`. Por isso a integração tem dois modos, escolhidos por `PAGSMILE_INTEGRATION`:
+
+- **`pix` (padrão):** API direta. O QR code e o "copia e cola" aparecem na tela do pedido.
+- **`checkout`:** a API cria a cobrança em `/trade/create` e a tela do pedido leva a pessoa para a página de pagamento da Pagsmile; ao terminar, ela volta para o pedido (`return_url`).
+
+Nos dois modos, tudo depois da criação da cobrança é igual: mesmo webhook, mesma reconciliação, mesma máquina de estados.
 
 ### Passo a passo
 
