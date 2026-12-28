@@ -1,7 +1,18 @@
 import { z } from 'zod';
-import { ORDER_STATUSES, PAYMENT_STATUSES, type Order, type OrderItem, type Payment, type Product } from '../db/schema.js';
+import {
+  ORDER_STATUSES,
+  PAYMENT_STATUSES,
+  type Order,
+  type OrderItem,
+  type Payment,
+  type PaymentEvent,
+  type Product,
+} from '../db/schema.js';
+import type { AdminOrderDetail, AdminOrderSummary } from '../modules/admin/admin.service.js';
 import { shortCode } from '../modules/payments/payments.service.js';
 import { isValidCpf, maskCpf, onlyDigits } from '../shared/cpf.js';
+
+// O Express entrega os headers em minúsculas; os esquemas de header seguem isso.
 
 // ----------------------------------------------------------------------------
 // Entrada
@@ -58,6 +69,17 @@ export const idempotencyHeaderSchema = z.object({
 
 export const simulateBodySchema = z.object({
   outcome: z.enum(['SUCCESS', 'REFUSED', 'EXPIRED', 'CANCEL']).describe('Resultado a simular na gateway falsa'),
+});
+
+export const loginBodySchema = z.object({
+  email: z.email('E-mail inválido').max(160),
+  password: z.string().min(1, 'Informe a senha').max(200),
+});
+
+export const adminListOrdersQuerySchema = z.object({
+  status: z.enum(ORDER_STATUSES).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 
 // ----------------------------------------------------------------------------
@@ -136,6 +158,53 @@ export const orderSchema = z.object({
   createdAt: z.string(),
 });
 
+export const loginResponseSchema = z.object({
+  token: z.string().describe('JWT. Envie em `Authorization: Bearer <token>`'),
+  tokenType: z.literal('Bearer'),
+  expiresIn: z.number().int().describe('Validade em segundos'),
+  user: z.object({ id: z.uuid(), email: z.string(), role: z.string() }),
+});
+
+export const adminOrderSummarySchema = z.object({
+  id: z.uuid(),
+  code: z.string(),
+  status: z.enum(ORDER_STATUSES),
+  totalCents: z.number().int(),
+  customerName: z.string(),
+  customerEmail: z.string(),
+  paymentStatus: z.enum(PAYMENT_STATUSES).nullable(),
+  needsReview: z.boolean().describe('Há pagamento que a gateway relatou em conflito com o estado local'),
+  paidAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+
+export const adminOrderListSchema = z.object({
+  data: z.array(adminOrderSummarySchema),
+  meta: z.object({ page: z.number().int(), pageSize: z.number().int(), total: z.number().int(), totalPages: z.number().int() }),
+});
+
+export const adminOrderDetailSchema = orderSchema.omit({ payment: true }).extend({
+  customer: z.object({ name: z.string(), email: z.string(), phone: z.string(), document: z.string().describe('CPF mascarado') }),
+  payments: z.array(
+    paymentSchema.omit({ pixCode: true, pixQrImage: true, payUrl: true }).extend({
+      outTradeNo: z.string(),
+      providerTradeNo: z.string().nullable(),
+      needsReview: z.boolean(),
+    }),
+  ),
+  events: z.array(
+    z.object({
+      id: z.uuid(),
+      paymentId: z.uuid().nullable(),
+      source: z.string().describe('webhook, sync, system ou mock'),
+      providerStatus: z.string().nullable(),
+      outcome: z.string().describe('applied, ignored ou rejected'),
+      note: z.string().nullable(),
+      createdAt: z.string(),
+    }),
+  ),
+});
+
 // ----------------------------------------------------------------------------
 // Conversão das entidades do banco para o formato público
 // ----------------------------------------------------------------------------
@@ -194,5 +263,56 @@ export function toOrderDto(order: Order, items: OrderItem[], payment: Payment | 
     payment: payment ? toPaymentDto(payment) : null,
     paidAt: order.paidAt?.toISOString() ?? null,
     createdAt: order.createdAt.toISOString(),
+  };
+}
+
+export function toAdminOrderSummaryDto(summary: AdminOrderSummary): z.infer<typeof adminOrderSummarySchema> {
+  const { order, latestPayment, needsReview } = summary;
+  return {
+    id: order.id,
+    code: shortCode(order.id),
+    status: order.status,
+    totalCents: order.totalCents,
+    customerName: order.customerName,
+    customerEmail: order.customerEmail,
+    paymentStatus: latestPayment?.status ?? null,
+    needsReview,
+    paidAt: order.paidAt?.toISOString() ?? null,
+    createdAt: order.createdAt.toISOString(),
+  };
+}
+
+function toEventDto(event: PaymentEvent) {
+  return {
+    id: event.id,
+    paymentId: event.paymentId,
+    source: event.source,
+    providerStatus: event.providerStatus,
+    outcome: event.outcome,
+    note: event.note,
+    createdAt: event.createdAt.toISOString(),
+  };
+}
+
+export function toAdminOrderDetailDto(detail: AdminOrderDetail): z.infer<typeof adminOrderDetailSchema> {
+  const { payment: _latest, ...base } = toOrderDto(detail.order, detail.items, null);
+  return {
+    ...base,
+    customer: {
+      name: detail.order.customerName,
+      email: detail.order.customerEmail,
+      phone: detail.order.customerPhone,
+      document: maskCpf(detail.order.customerDocument),
+    },
+    payments: detail.payments.map((payment) => {
+      const { pixCode: _code, pixQrImage: _image, payUrl: _url, ...dto } = toPaymentDto(payment);
+      return {
+        ...dto,
+        outTradeNo: payment.outTradeNo,
+        providerTradeNo: payment.providerTradeNo,
+        needsReview: payment.needsReview,
+      };
+    }),
+    events: detail.events.map(toEventDto),
   };
 }
