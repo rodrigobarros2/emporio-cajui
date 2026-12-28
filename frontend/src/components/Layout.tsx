@@ -1,0 +1,68 @@
+import { useState } from 'react';
+import { Link, Outlet } from 'react-router-dom';
+import { useCart } from '../lib/cart';
+import { CartDrawer } from './CartDrawer';
+
+export function Layout() {
+  const { count } = useCart();
+  const [cartOpen, setCartOpen] = useState(false);
+
+  return (
+    <div className="flex min-h-dvh flex-col">
+      <a
+        href="#conteudo"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-white focus:px-4 focus:py-2"
+      >
+        Pular para o conteúdo
+      </a>
+
+      <header className="sticky top-0 z-30 border-b-2 border-carnauba-escuro bg-carnauba text-white">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4">
+          <Link to="/" className="flex items-center gap-2.5 rounded-md" aria-label="Empório Cajuí, página inicial">
+            <span aria-hidden className="grid size-9 place-items-center rounded-lg bg-cajuina text-xl">
+              🍾
+            </span>
+            <span className="whitespace-nowrap font-display text-lg font-extrabold tracking-tight sm:text-xl">Empório Cajuí</span>
+          </Link>
+
+          <nav className="flex items-center gap-1 sm:gap-3" aria-label="Principal">
+            <Link to="/pedidos" className="rounded-md px-2 py-2 font-semibold hover:underline">
+              <span className="sm:hidden">Pedidos</span>
+              <span className="hidden sm:inline">Meus pedidos</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setCartOpen(true)}
+              className="relative inline-flex min-h-11 items-center gap-2 rounded-full bg-white px-4 font-semibold text-carnauba hover:bg-cajuina-claro"
+              aria-label={count === 0 ? 'Abrir carrinho, vazio' : `Abrir carrinho, ${count} ${count === 1 ? 'item' : 'itens'}`}
+            >
+              <span aria-hidden>🛒</span>
+              <span className="hidden sm:inline">Carrinho</span>
+              <span
+                aria-hidden
+                className={`grid min-w-6 place-items-center rounded-full px-1.5 text-sm ${count > 0 ? 'bg-cajuina text-tinta' : 'bg-folha text-sombra'}`}
+              >
+                {count}
+              </span>
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      <main id="conteudo" className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16">
+        <Outlet />
+      </main>
+
+      <footer className="border-t border-linha bg-white">
+        <div className="mx-auto max-w-6xl px-4 py-6 text-sm text-sombra">
+          <p>
+            Empório Cajuí é uma loja de demonstração. Os pagamentos rodam em ambiente de teste e nenhum produto é
+            enviado.
+          </p>
+        </div>
+      </footer>
+
+      <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} />
+    </div>
+  );
+}
