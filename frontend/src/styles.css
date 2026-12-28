@@ -1,0 +1,119 @@
+@import 'tailwindcss';
+
+/*
+ * Identidade do Empório Cajuí.
+ * Verde da carnaúba como cor de marca, âmbar da cajuína como destaque e
+ * vermelho do caju reservado para erro e ações destrutivas.
+ */
+@theme {
+  --color-tinta: #17231d;
+  --color-carnauba: #17513c;
+  --color-carnauba-escuro: #0f3a2b;
+  --color-cajuina: #f5a90f;
+  --color-cajuina-claro: #ffe7ae;
+  --color-caju: #c8321f;
+  --color-caju-claro: #fde6e1;
+  --color-folha: #eef4ee;
+  --color-linha: #cfdcd1;
+  --color-sombra: #55665c;
+
+  --font-display: 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-folha font-sans text-tinta antialiased;
+    min-height: 100dvh;
+    /* A faixa de abertura sangra até as bordas (100vw); evita rolagem lateral. */
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-display;
+    letter-spacing: -0.02em;
+  }
+
+  /* Foco sempre visível para quem navega pelo teclado. */
+  :focus-visible {
+    outline: 3px solid var(--color-cajuina);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  button,
+  [role='button'] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  dialog::backdrop {
+    background: rgb(15 58 43 / 0.55);
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-6 text-base font-semibold transition-colors disabled:opacity-55;
+  }
+  .btn-primario {
+    @apply bg-carnauba text-white hover:bg-carnauba-escuro;
+  }
+  .btn-destaque {
+    @apply bg-cajuina text-tinta hover:bg-[#e39a05];
+  }
+  .btn-contorno {
+    @apply border-2 border-carnauba bg-transparent text-carnauba hover:bg-carnauba hover:text-white;
+  }
+  .btn-texto {
+    @apply inline-flex min-h-11 items-center gap-1 rounded-md px-2 font-semibold text-carnauba underline decoration-2 underline-offset-4 hover:text-carnauba-escuro;
+  }
+
+  .campo {
+    @apply block min-h-12 w-full rounded-lg border-2 border-linha bg-white px-3.5 text-base text-tinta placeholder:text-sombra/60 focus:border-carnauba;
+  }
+  .campo[aria-invalid='true'] {
+    @apply border-caju;
+  }
+}
+
+/* Borda serrilhada do comprovante (tela do pedido). */
+.comprovante {
+  --dente: 12px;
+  background: white;
+  mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--dente) 51% repeat-x,
+    conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / var(--dente) 51% repeat-x;
+}
+
+@keyframes girar {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.girando {
+  animation: girar 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .girando {
+    animation: none;
+  }
+}
