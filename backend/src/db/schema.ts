@@ -74,7 +74,11 @@ export const orders = pgTable(
     paidAt: timestamp('paid_at', { withTimezone: true }),
     ...timestamps,
   },
-  (table) => [uniqueIndex('orders_idempotency_key_unique').on(table.idempotencyKey)],
+  (table) => [
+    uniqueIndex('orders_idempotency_key_unique').on(table.idempotencyKey),
+    // Listagem do painel: filtra por status e ordena do mais recente para o mais antigo.
+    index('orders_status_created_idx').on(table.status, table.createdAt),
+  ],
 );
 
 export const orderItems = pgTable(
@@ -123,6 +127,7 @@ export const payments = pgTable(
   (table) => [
     uniqueIndex('payments_out_trade_no_unique').on(table.outTradeNo),
     index('payments_order_idx').on(table.orderId),
+    index('payments_status_idx').on(table.status),
     // Garante no banco que um pedido nunca tenha duas cobranças em aberto,
     // mesmo com duas requisições simultâneas.
     uniqueIndex('payments_one_active_per_order')
@@ -153,6 +158,25 @@ export const paymentEvents = pgTable(
   ],
 );
 
+export const USER_ROLES = ['admin'] as const;
+export type UserRole = (typeof USER_ROLES)[number];
+export const userRoleEnum = pgEnum('user_role', USER_ROLES);
+
+/** Usuários do painel administrativo. Clientes da loja não têm conta. */
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    email: text('email').notNull(),
+    /** Nunca a senha: apenas o hash scrypt com salt. */
+    passwordHash: text('password_hash').notNull(),
+    role: userRoleEnum('role').notNull().default('admin'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex('users_email_unique').on(table.email)],
+);
+
+export type User = typeof users.$inferSelect;
 export type Product = typeof products.$inferSelect;
 export type Order = typeof orders.$inferSelect;
 export type OrderItem = typeof orderItems.$inferSelect;
