@@ -1,0 +1,74 @@
+import { z } from 'zod';
+
+/**
+ * Configuração da aplicação, lida de variáveis de ambiente e validada na subida.
+ * Se algo obrigatório faltar, a API falha cedo com uma mensagem clara em vez de
+ * quebrar no meio de um pagamento.
+ */
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    HOST: z.string().default('0.0.0.0'),
+    PORT: z.coerce.number().int().positive().default(3333),
+    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+
+    DATABASE_URL: z.string().min(1, 'DATABASE_URL é obrigatória'),
+
+    /** Origem do frontend liberada no CORS. */
+    FRONTEND_URL: z.string().url().default('http://localhost:5173'),
+    /** URL pública da API, usada para montar a notify_url enviada à gateway. */
+    PUBLIC_API_URL: z.string().url().default('http://localhost:3333'),
+
+    PAYMENT_PROVIDER: z.enum(['pagsmile', 'mock']).default('pagsmile'),
+    PAGSMILE_BASE_URL: z.string().url().default('https://gateway-test.pagsmile.com'),
+    PAGSMILE_APP_ID: z.string().optional(),
+    PAGSMILE_SECURITY_KEY: z.string().optional(),
+    /** Segredo usado no HMAC dos webhooks. Se vazio, usa a PAGSMILE_SECURITY_KEY. */
+    PAGSMILE_WEBHOOK_SECRET: z.string().optional(),
+    PAGSMILE_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+    /** Diferença máxima aceita entre o timestamp do webhook e o relógio do servidor. */
+    WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().positive().default(300),
+  })
+  .superRefine((env, ctx) => {
+    if (env.PAYMENT_PROVIDER !== 'pagsmile') return;
+    for (const key of ['PAGSMILE_APP_ID', 'PAGSMILE_SECURITY_KEY'] as const) {
+      if (!env[key]) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: `${key} é obrigatória quando PAYMENT_PROVIDER=pagsmile`,
+        });
+      }
+    }
+    if (env.NODE_ENV === 'production' && !env.PAGSMILE_BASE_URL.startsWith('https://')) {
+      ctx.addIssue({ code: 'custom', path: ['PAGSMILE_BASE_URL'], message: 'use HTTPS em produção' });
+    }
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Strings vazias no .env contam como "não definido". */
+function dropEmpty(source: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(source).filter((entry): entry is [string, string] => {
+      const value = entry[1];
+      return typeof value === 'string' && value.trim() !== '';
+    }),
+  );
+}
+
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const parsed = envSchema.safeParse(dropEmpty(source));
+  if (!parsed.success) {
+    const problems = parsed.error.issues
+      .map((issue) => `  - ${issue.path.join('.') || '(env)'}: ${issue.message}`)
+      .join('\n');
+    throw new Error(`Configuração inválida. Confira o arquivo .env:\n${problems}`);
+  }
+  return parsed.data;
+}
+
+/** Segredo efetivo para validar a assinatura dos webhooks, se houver. */
+export function webhookSecret(env: Env): string | undefined {
+  return env.PAGSMILE_WEBHOOK_SECRET ?? env.PAGSMILE_SECURITY_KEY;
+}
