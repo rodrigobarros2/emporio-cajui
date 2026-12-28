@@ -51,6 +51,47 @@ export interface Order {
   createdAt: string;
 }
 
+export interface LoginResponse {
+  token: string;
+  tokenType: 'Bearer';
+  expiresIn: number;
+  user: { id: string; email: string; role: string };
+}
+
+export interface AdminOrderSummary {
+  id: string;
+  code: string;
+  status: OrderStatus;
+  totalCents: number;
+  customerName: string;
+  customerEmail: string;
+  paymentStatus: PaymentStatus | null;
+  needsReview: boolean;
+  paidAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminOrderList {
+  data: AdminOrderSummary[];
+  meta: { page: number; pageSize: number; total: number; totalPages: number };
+}
+
+export interface AdminOrderDetail extends Omit<Order, 'payment' | 'customer'> {
+  customer: { name: string; email: string; phone: string; document: string };
+  payments: Array<
+    Omit<Payment, 'pixCode' | 'pixQrImage' | 'payUrl'> & { outTradeNo: string; providerTradeNo: string | null; needsReview: boolean }
+  >;
+  events: Array<{
+    id: string;
+    paymentId: string | null;
+    source: string;
+    providerStatus: string | null;
+    outcome: string;
+    note: string | null;
+    createdAt: string;
+  }>;
+}
+
 export interface CreateOrderInput {
   customer: { name: string; email: string; phone: string; document: string };
   items: Array<{ productId: string; quantity: number }>;
@@ -118,6 +159,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 const post = <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
   request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body), headers });
 
+const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+
 export const api = {
   listProducts(params: { search?: string; category?: string; page?: number; pageSize?: number }) {
     const query = new URLSearchParams();
@@ -133,6 +176,14 @@ export const api = {
   cancelOrder: (id: string) => post<Order>(`/api/orders/${id}/cancel`),
   startPayment: (orderId: string) => post<Payment>(`/api/orders/${orderId}/payments`),
   syncPayment: (paymentId: string) => post<Payment>(`/api/payments/${paymentId}/sync`),
+  login: (email: string, password: string) => post<LoginResponse>('/api/auth/login', { email, password }),
+  adminListOrders(token: string, params: { status?: OrderStatus; page: number }) {
+    const query = new URLSearchParams({ page: String(params.page), pageSize: '10' });
+    if (params.status) query.set('status', params.status);
+    return request<AdminOrderList>(`/api/admin/orders?${query}`, { headers: bearer(token) });
+  },
+  adminGetOrder: (token: string, id: string) =>
+    request<AdminOrderDetail>(`/api/admin/orders/${id}`, { headers: bearer(token) }),
   /** Só existe quando o backend roda com PAYMENT_PROVIDER=mock. */
   simulatePayment: (paymentId: string, outcome: 'SUCCESS' | 'REFUSED' | 'EXPIRED') =>
     post<Payment>(`/api/dev/payments/${paymentId}/simulate`, { outcome }),

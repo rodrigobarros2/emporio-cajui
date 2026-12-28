@@ -59,6 +59,11 @@ export function Layout() {
             Empório Cajuí é uma loja de demonstração. Os pagamentos rodam em ambiente de teste e nenhum produto é
             enviado.
           </p>
+          <p className="mt-2">
+            <Link to="/admin" className="font-semibold text-carnauba underline underline-offset-4">
+              Painel administrativo
+            </Link>
+          </p>
         </div>
       </footer>
 
