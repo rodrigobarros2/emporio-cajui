@@ -24,11 +24,12 @@ A pessoa escolhe produtos, informa seus dados, recebe um código PIX e acompanha
 | Camada | Escolha | Por quê |
 | --- | --- | --- |
 | Linguagem | TypeScript (Node.js 22) nas duas pontas | Um só idioma, tipos compartilháveis e validação de contrato em tempo de compilação. |
-| API | Fastify 5 + Zod | Os mesmos esquemas Zod validam a entrada, serializam a saída e geram o OpenAPI. A documentação não fica defasada do código. |
+| API | Express 5 + Zod | Express é o framework da stack da vaga e o mais conhecido do ecossistema Node. Cada rota é declarada uma vez com esquemas Zod (`src/http/route-kit.ts`), e dessa declaração saem a validação, os tipos do handler e o OpenAPI. A documentação não fica defasada do código. |
 | Banco | PostgreSQL 16 + Drizzle ORM | Transações, `SELECT ... FOR UPDATE` e índice único parcial são a base da consistência dos pagamentos. O Drizzle gera SQL legível e migrations versionadas. |
 | Frontend | React 19 + Vite + Tailwind CSS 4 | SPA leve; TanStack Query cuida de cache, repetição e polling do estado do pagamento; React Hook Form + Zod validam o checkout. |
+| Autenticação | JWT (HS256) + scrypt | Token de curta duração para o painel administrativo; senha guardada só como hash com salt, usando o `crypto` nativo do Node. |
 | Testes | Vitest + PGlite | Os testes de integração sobem a API inteira sobre um Postgres em memória, com as migrations reais, sem precisar de Docker. |
-| Infra | Docker + Docker Compose | Um comando sobe banco, API e frontend. |
+| Infra | Docker + Docker Compose + GitHub Actions | Um comando sobe banco, API e frontend. A CI roda tipos, testes e build a cada push. |
 
 ## Arquitetura
 
@@ -43,19 +44,21 @@ emporio-cajui/
 │   │   ├── modules/
 │   │   │   ├── products/         catálogo
 │   │   │   ├── orders/           criação e consulta de pedidos
+│   │   │   ├── auth/             login e verificação de token
+│   │   │   ├── admin/            consultas do painel administrativo
 │   │   │   └── payments/
 │   │   │       ├── state-machine.ts   transições permitidas do pagamento
 │   │   │       ├── payments.service.ts regras de pagamento, webhook e reconciliação
 │   │   │       └── gateway/           interface + Pagsmile + mock
 │   │   ├── shared/               erros, CPF, dinheiro
-│   │   ├── app.ts                montagem do Fastify (plugins, erros, Swagger)
+│   │   ├── app.ts                montagem do Express (middlewares, erros, Swagger)
 │   │   └── server.ts             ponto de entrada
 │   └── test/
 └── frontend/
     └── src/
         ├── lib/                  cliente da API, carrinho, formatadores
         ├── components/           layout, carrinho, feedback
-        └── pages/                vitrine, checkout, pedido, meus pedidos
+        └── pages/                vitrine, checkout, pedido, meus pedidos, painel
 ```
 
 Separação de responsabilidades no backend:
@@ -70,6 +73,7 @@ Separação de responsabilidades no backend:
 - `products`: catálogo. Preço em centavos (inteiro).
 - `orders` e `order_items`: o item guarda nome e preço **no momento da compra**, então o pedido não muda se o catálogo mudar.
 - `payments`: cada tentativa de pagamento de um pedido. Um índice único parcial garante **no máximo uma cobrança em aberto por pedido**.
+- `users`: administradores do painel (e-mail, hash da senha, papel).
 - `payment_events`: histórico de tudo que tentou mudar um pagamento (webhook, consulta, sistema), com o resultado (`applied`, `ignored`, `rejected`) e uma chave de deduplicação única.
 
 ### Estados
@@ -92,11 +96,12 @@ Pré-requisitos: **Docker** com Compose, ou **Node.js 20+** e um PostgreSQL.
 ### Opção 1: tudo com Docker
 
 ```bash
-cp backend/.env.example backend/.env    # preencha as credenciais do sandbox
+cp backend/.env.example backend/.env    # preencha JWT_SECRET, ADMIN_PASSWORD e as credenciais do sandbox
 docker compose up --build
 ```
 
 - Loja: http://localhost:5173
+- Painel administrativo: http://localhost:5173/admin (login: `ADMIN_EMAIL` e `ADMIN_PASSWORD` do `.env`)
 - API: http://localhost:3333
 - Documentação da API: http://localhost:3333/docs
 
@@ -110,7 +115,7 @@ docker compose up -d db
 
 # 2. Backend
 cd backend
-cp .env.example .env                    # preencha as credenciais do sandbox
+cp .env.example .env                    # preencha JWT_SECRET, ADMIN_PASSWORD e as credenciais do sandbox
 npm install
 npm run db:setup                        # migrations + catálogo inicial
 npm run dev                             # http://localhost:3333
@@ -130,7 +135,7 @@ Para ver a aplicação funcionando sem conta na Pagsmile, use `PAYMENT_PROVIDER=
 
 - Conexão: variável `DATABASE_URL`.
 - `npm run db:migrate` aplica as migrations de `backend/drizzle/`.
-- `npm run db:seed` insere o catálogo inicial (pode rodar várias vezes sem duplicar).
+- `npm run db:seed` insere o catálogo inicial (pode rodar várias vezes sem duplicar) e cria ou atualiza o administrador, se `ADMIN_EMAIL` e `ADMIN_PASSWORD` estiverem definidos.
 - `npm run db:generate` gera uma nova migration depois de alterar `src/db/schema.ts`.
 
 ## Variáveis de ambiente
@@ -145,6 +150,9 @@ Os arquivos `.env` não vão para o Git; `backend/.env.example` e `frontend/.env
 | `PORT` | não | `3333` | Porta da API. |
 | `FRONTEND_URL` | não | `http://localhost:5173` | Origem liberada no CORS (várias, separadas por vírgula). |
 | `PUBLIC_API_URL` | não | `http://localhost:3333` | URL pública da API. Base da `notify_url` enviada à gateway. |
+| `JWT_SECRET` | sim | | Segredo que assina os tokens do painel (32+ caracteres). |
+| `ADMIN_EMAIL` | não | | E-mail do administrador criado pelo seed. |
+| `ADMIN_PASSWORD` | não | | Senha do administrador (10+ caracteres). |
 | `PAYMENT_PROVIDER` | não | `pagsmile` | `pagsmile` (sandbox real) ou `mock`. |
 | `PAGSMILE_BASE_URL` | não | `https://gateway-test.pagsmile.com` | Endereço do sandbox. |
 | `PAGSMILE_APP_ID` | com `pagsmile` | | App ID do sandbox. |
@@ -259,6 +267,9 @@ A especificação é gerada dos mesmos esquemas que validam as requisições.
 | `GET` | `/api/payments/:id` | Estado de um pagamento. |
 | `POST` | `/api/payments/:id/sync` | Reconsulta a gateway e atualiza o estado. |
 | `POST` | `/api/webhooks/pagsmile` | Notificações da Pagsmile (assinadas). |
+| `POST` | `/api/auth/login` | Login do painel. Devolve um JWT válido por 2 horas. |
+| `GET` | `/api/admin/orders` | **Protegida.** Lista pedidos. Query: `status`, `page`, `pageSize`. |
+| `GET` | `/api/admin/orders/:id` | **Protegida.** Pedido com tentativas de pagamento e histórico de eventos. |
 
 Valores monetários são inteiros em **centavos**. Datas são ISO 8601 em UTC.
 
@@ -329,6 +340,16 @@ curl -X POST http://localhost:3333/api/payments/<id-do-pagamento>/sync
 }
 ```
 
+Login e rota protegida:
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:3333/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@emporiocajui.test","password":"<sua-senha>"}' | jq -r .token)
+
+curl "http://localhost:3333/api/admin/orders?status=PAID" -H "Authorization: Bearer $TOKEN"
+```
+
 ### Erros
 
 Todo erro segue o mesmo formato:
@@ -345,29 +366,32 @@ Todo erro segue o mesmo formato:
 
 | HTTP | `code` | Quando |
 | --- | --- | --- |
-| 400 | `VALIDATION_ERROR` | Corpo, parâmetro ou query inválidos. `details` aponta os campos. |
+| 400 | `VALIDATION_ERROR`, `INVALID_JSON` | Corpo, parâmetro ou query inválidos. `details` aponta os campos. |
 | 401 | `INVALID_SIGNATURE` | Webhook sem assinatura válida. |
+| 401 | `INVALID_CREDENTIALS`, `UNAUTHENTICATED`, `TOKEN_EXPIRED` | Login incorreto, token ausente, inválido ou expirado. |
+| 403 | `FORBIDDEN` | Token válido, mas sem papel de administrador. |
 | 404 | `NOT_FOUND`, `ROUTE_NOT_FOUND` | Recurso ou rota inexistente. |
 | 409 | `ORDER_NOT_PAYABLE`, `ORDER_NOT_CANCELABLE`, `PAYMENT_IN_PROGRESS` | O estado atual não permite a operação. |
 | 422 | `PRODUCT_UNAVAILABLE`, `ORDER_TOTAL_OUT_OF_RANGE` | Dados válidos, mas a regra de negócio recusa. |
-| 429 | | Limite de requisições excedido. |
+| 429 | `RATE_LIMITED` | Limite de requisições excedido. |
 | 502 | `PAYMENT_GATEWAY_ERROR` | A gateway falhou, recusou ou demorou demais. |
 | 500 | `INTERNAL_ERROR` | Erro inesperado. Nunca expõe detalhes internos. |
 
 ## Testes
 
 ```bash
-cd backend && npm test        # 62 testes
+cd backend && npm test        # 76 testes
 cd frontend && npm test       # 4 testes
 ```
 
-Não é preciso banco nem credenciais: os testes de integração usam PGlite (Postgres em memória) com as migrations reais e a gateway falsa.
+Não é preciso banco nem credenciais: os testes de integração sobem a API em uma porta local, sobre PGlite (Postgres em memória) com as migrations reais e a gateway falsa. Nos testes, cada resposta também é conferida contra o esquema declarado da rota.
 
 O que a suíte do backend cobre:
 
 - **Unidade:** validação de CPF, conversão de valores, máquina de estados, assinatura do webhook (corpo adulterado, segredo errado, replay, header malformado) e validação do `.env`.
 - **Cliente da Pagsmile** (`fetch` simulado): URL, autenticação e corpo enviados; tratamento de erro de negócio, timeout, resposta inválida; garantia de que a chave não aparece em mensagens de erro.
 - **Integração (API inteira):** produtos com paginação e filtros; criação de pedido com preço calculado no servidor; idempotência com requisições simultâneas; início de pagamento sem cobrança duplicada; falha da gateway seguida de nova tentativa; webhook aprovando, repetido, atrasado, com valor divergente e com assinatura inválida; estorno; reconciliação; cancelamento, inclusive pagamento confirmado depois do cancelamento.
+- **Autenticação e painel:** hash de senha; login; mesma resposta para e-mail inexistente e senha errada; token forjado, sem assinatura (`alg: none`), expirado e de usuário sem permissão; listagem com filtro e paginação; histórico de eventos e sinalização de pagamento para revisão.
 
 Outros comandos: `npm run typecheck` (nas duas pastas) e `npm run build`.
 
@@ -376,6 +400,7 @@ Outros comandos: `npm run typecheck` (nas duas pastas) e `npm run build`.
 - Credenciais da gateway apenas no backend, lidas de variáveis de ambiente. Nada sensível no frontend nem no repositório.
 - Entrada validada com Zod em todas as rotas; consultas parametrizadas pelo ORM.
 - Webhook com HMAC-SHA256 sobre o corpo bruto, comparação em tempo constante e proteção contra replay.
+- Painel administrativo com JWT de 2 horas, algoritmo fixo em HS256 e papel conferido a cada requisição. Senhas com scrypt e salt. O login responde igual para e-mail inexistente e senha errada e tem limite de 10 tentativas por minuto.
 - CORS restrito à origem do frontend; cabeçalhos de segurança com Helmet; limite de requisições global (120/min) e mais apertado nas rotas de escrita (20/min).
 - Logs estruturados (JSON) sem `Authorization` nem assinatura; CPF sempre mascarado nas respostas.
 - Erros 500 nunca devolvem stack trace nem SQL.
@@ -383,8 +408,10 @@ Outros comandos: `npm run typecheck` (nas duas pastas) e `npm run build`.
 
 ## Decisões e limitações conhecidas
 
-- **Sem login.** O acesso a um pedido é pelo seu UUID, que não é adivinhável, e a resposta traz o CPF mascarado. Em produção eu adicionaria autenticação ou um token de acesso por pedido.
-- **Cancelamento é local.** A API cancela o pedido do nosso lado, depois de conferir com a gateway que ele não foi pago. Se a pessoa pagar o PIX depois de cancelar, o pedido **não** é reaberto: o pagamento fica com `needs_review = true` e um log de erro, para estorno manual. Automatizar o estorno é o próximo passo natural.
+- **Cliente sem conta.** Só o painel administrativo tem login. Quem compra acessa o pedido pelo UUID, que não é adivinhável, e a resposta traz o CPF mascarado. Em produção eu adicionaria conta de cliente ou um token de acesso por pedido.
+- **Token do painel no `sessionStorage`.** Some ao fechar a aba e expira em 2 horas. Um cookie `HttpOnly` protegeria melhor contra XSS, ao custo de tratar CSRF; para um painel de demonstração preferi o caminho mais simples.
+- **Painel somente leitura.** Ele mostra pedidos, tentativas e eventos, incluindo os marcados para revisão, mas não executa ações.
+- **Cancelamento é local.** A API cancela o pedido do nosso lado, depois de conferir com a gateway que ele não foi pago. Se a pessoa pagar o PIX depois de cancelar, o pedido **não** é reaberto: o pagamento fica com `needs_review = true`, aparece com o selo "Revisar" no painel e gera um log de erro, para estorno manual. Automatizar o estorno é o próximo passo natural.
 - **Estorno** é reconhecido quando a gateway notifica, mas não há rota para solicitá-lo.
 - **Somente PIX.** Cartão exigiria tokenização no navegador com o SDK da Pagsmile; a interface `PaymentGateway` já isola essa mudança.
 - **Sem controle de estoque.**
@@ -405,15 +432,16 @@ Usei IA neste projeto e descrevo aqui como.
 
 - Leitura da documentação da Pagsmile e levantamento dos endpoints de Payin, consulta e notificação.
 - Proposta da arquitetura, do modelo de dados e da máquina de estados.
+- Migração da API de Fastify para Express, para alinhar com a stack da vaga, e inclusão do painel administrativo com autenticação.
 - Geração da primeira versão do código do backend, do frontend, dos testes, dos Dockerfiles e deste README.
 
 **Trechos gerados com ajuda de IA:** a versão inicial de praticamente todo o repositório, incluindo `backend/src`, `backend/test`, `frontend/src` e a configuração de Docker. Os commits iniciais do histórico correspondem a essa etapa.
 
 **Como o código foi verificado durante a geração:**
 
-- Suíte automatizada (62 testes no backend, 4 no frontend) e verificação de tipos, rodando a cada etapa.
+- Suíte automatizada (76 testes no backend, 4 no frontend) e verificação de tipos, rodando a cada etapa.
 - API executada sobre um PostgreSQL 16 real, com o fluxo completo exercitado por HTTP.
-- Fluxo completo exercitado em navegador (Chrome, 1280 px e 375 px) com a gateway simulada: vitrine, carrinho, validação do checkout, PIX pendente, recusa, expiração, aprovação, cancelamento e histórico.
+- Fluxo completo exercitado em navegador (Chrome, 1280 px e 375 px) com a gateway simulada: vitrine, carrinho, validação do checkout, PIX pendente, recusa, expiração, aprovação, cancelamento, histórico e painel administrativo.
 
 **Minha revisão e meus testes:**
 
