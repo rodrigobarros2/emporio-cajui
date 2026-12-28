@@ -19,6 +19,12 @@ const envSchema = z
     /** URL pública da API, usada para montar a notify_url enviada à gateway. */
     PUBLIC_API_URL: z.string().url().default('http://localhost:3333'),
 
+    /** Segredo que assina os tokens do painel administrativo. */
+    JWT_SECRET: z.string().min(32, 'JWT_SECRET precisa ter ao menos 32 caracteres'),
+    /** Se definidos, o seed cria (ou atualiza) o administrador com estes dados. */
+    ADMIN_EMAIL: z.email().optional(),
+    ADMIN_PASSWORD: z.string().min(10, 'ADMIN_PASSWORD precisa ter ao menos 10 caracteres').optional(),
+
     PAYMENT_PROVIDER: z.enum(['pagsmile', 'mock']).default('pagsmile'),
     PAGSMILE_BASE_URL: z.string().url().default('https://gateway-test.pagsmile.com'),
     PAGSMILE_APP_ID: z.string().optional(),
