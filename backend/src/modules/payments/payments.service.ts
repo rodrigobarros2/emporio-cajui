@@ -1,0 +1,463 @@
+import { randomUUID } from 'node:crypto';
+import { and, desc, eq, inArray } from 'drizzle-orm';
+import type { FastifyBaseLogger } from 'fastify';
+import type { Db, DbOrTx } from '../../db/client.js';
+import {
+  ACTIVE_PAYMENT_STATUSES,
+  orderItems,
+  orders,
+  paymentEvents,
+  payments,
+  type Order,
+  type Payment,
+  type PaymentStatus,
+} from '../../db/schema.js';
+import { isUniqueViolation } from '../../shared/db-errors.js';
+import { AppError, GatewayError, conflict, notFound } from '../../shared/errors.js';
+import { decimalStringToCents } from '../../shared/money.js';
+import type { PagsmileNotification } from './gateway/pagsmile-webhook.js';
+import type { PaymentGateway } from './gateway/types.js';
+import { canTransition, isActive, mapProviderStatus } from './state-machine.js';
+
+export interface PaymentsServiceDeps {
+  db: Db;
+  gateway: PaymentGateway;
+  logger: FastifyBaseLogger;
+  /** URL pública da API, base da notify_url. */
+  publicApiUrl: string;
+  /** app_id esperado nas notificações (quando a gateway real está em uso). */
+  expectedAppId?: string;
+  now?: () => Date;
+}
+
+type EventSource = 'webhook' | 'sync' | 'system' | 'mock';
+type EventOutcome = 'applied' | 'ignored' | 'rejected';
+
+interface StatusChange {
+  paymentId: string;
+  /** Estado de destino já traduzido; null = evento sem efeito sobre o pagamento. */
+  target: PaymentStatus | null;
+  source: EventSource;
+  dedupeKey: string;
+  providerStatus?: string;
+  payload?: unknown;
+  /** Campos extras gravados junto, apenas se a transição for aplicada. */
+  patch?: Partial<Pick<Payment, 'providerTradeNo' | 'pixCode' | 'pixQrImage' | 'payUrl' | 'failureReason'>>;
+}
+
+export type ChangeOutcome = EventOutcome | 'duplicate';
+
+/** Tempo que uma cobrança pode ficar em INITIATED antes de ser considerada abandonada. */
+const INITIATED_GRACE_MS = 30_000;
+/** Intervalo mínimo entre duas consultas à gateway para o mesmo pagamento. */
+const SYNC_THROTTLE_MS = 5_000;
+
+export class PaymentsService {
+  private readonly db: Db;
+  private readonly gateway: PaymentGateway;
+  private readonly logger: FastifyBaseLogger;
+  private readonly now: () => Date;
+
+  constructor(private readonly deps: PaymentsServiceDeps) {
+    this.db = deps.db;
+    this.gateway = deps.gateway;
+    this.logger = deps.logger;
+    this.now = deps.now ?? (() => new Date());
+  }
+
+  async getPayment(paymentId: string): Promise<Payment> {
+    const [payment] = await this.db.select().from(payments).where(eq(payments.id, paymentId)).limit(1);
+    if (!payment) throw notFound('Pagamento');
+    return payment;
+  }
+
+  async latestPaymentForOrder(orderId: string): Promise<Payment | null> {
+    const [payment] = await this.db
+      .select()
+      .from(payments)
+      .where(eq(payments.orderId, orderId))
+      .orderBy(desc(payments.createdAt))
+      .limit(1);
+    return payment ?? null;
+  }
+
+  /**
+   * Inicia (ou retoma) o pagamento PIX de um pedido.
+   *
+   * É idempotente: se o pedido já tem uma cobrança em aberto, ela é devolvida
+   * em vez de se criar outra. O índice único parcial em `payments` garante isso
+   * também contra duas requisições simultâneas.
+   */
+  async startPayment(orderId: string): Promise<{ payment: Payment; created: boolean }> {
+    const [order] = await this.db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!order) throw notFound('Pedido');
+    if (order.status !== 'AWAITING_PAYMENT') {
+      throw conflict('ORDER_NOT_PAYABLE', 'Este pedido não está aguardando pagamento.', { status: order.status });
+    }
+
+    const active = await this.findActivePayment(orderId);
+    if (active) {
+      const resumed = await this.resumeActivePayment(active);
+      if (resumed) return { payment: resumed, created: false };
+    }
+
+    const paymentId = randomUUID();
+    // out_trade_no = id do pagamento sem hifens (32 caracteres; a gateway aceita até 64).
+    const outTradeNo = paymentId.replaceAll('-', '');
+
+    try {
+      await this.db.insert(payments).values({
+        id: paymentId,
+        orderId,
+        provider: this.gateway.name,
+        method: 'PIX',
+        status: 'INITIATED',
+        amountCents: order.totalCents,
+        outTradeNo,
+      });
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      // Outra requisição criou a cobrança no mesmo instante: devolvemos a dela.
+      const concurrent = await this.findActivePayment(orderId);
+      if (concurrent?.status === 'PENDING') return { payment: concurrent, created: false };
+      throw conflict('PAYMENT_IN_PROGRESS', 'Já existe um pagamento sendo iniciado para este pedido. Tente de novo em instantes.');
+    }
+
+    const items = await this.db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+    const description = items.map((item) => `${item.quantity}x ${item.productName}`).join(', ');
+
+    try {
+      const charge = await this.gateway.createPixCharge({
+        outTradeNo,
+        amountCents: order.totalCents,
+        subject: `Pedido ${shortCode(order.id)} - Empório Cajuí`,
+        description,
+        notifyUrl: new URL('/api/webhooks/pagsmile', this.deps.publicApiUrl).toString(),
+        customer: {
+          id: order.id,
+          name: order.customerName,
+          email: order.customerEmail,
+          phone: order.customerPhone,
+          document: order.customerDocument,
+        },
+      });
+
+      await this.changeStatus({
+        paymentId,
+        target: mapProviderStatus(charge.providerStatus) ?? 'PENDING',
+        source: 'system',
+        dedupeKey: `system:${paymentId}:created`,
+        providerStatus: charge.providerStatus,
+        patch: {
+          providerTradeNo: charge.providerTradeNo,
+          pixCode: charge.pixCode,
+          pixQrImage: charge.pixQrImage,
+          payUrl: charge.payUrl,
+        },
+      });
+    } catch (error) {
+      const reason = error instanceof GatewayError ? error.message : 'Erro interno ao criar a cobrança.';
+      await this.changeStatus({
+        paymentId,
+        target: 'FAILED',
+        source: 'system',
+        dedupeKey: `system:${paymentId}:create-failed`,
+        patch: { failureReason: reason },
+      });
+      this.logger.error({ err: error, paymentId, orderId }, 'falha ao criar cobrança na gateway');
+      throw error;
+    }
+
+    return { payment: await this.getPayment(paymentId), created: true };
+  }
+
+  /**
+   * Consulta a gateway e alinha o estado local. É o caminho de reconciliação
+   * quando o webhook não chega (ex.: API rodando em localhost).
+   */
+  async syncPayment(paymentId: string, options: { force?: boolean } = {}): Promise<Payment> {
+    const payment = await this.getPayment(paymentId);
+    // Pagamento cancelado localmente ainda é consultado: se o cliente pagou
+    // depois do cancelamento, precisamos ficar sabendo.
+    const worthChecking = isActive(payment.status) || payment.status === 'CANCELED';
+    if (!worthChecking || payment.status === 'INITIATED') return payment;
+
+    const lastSync = payment.lastSyncedAt?.getTime() ?? 0;
+    if (!options.force && this.now().getTime() - lastSync < SYNC_THROTTLE_MS) return payment;
+
+    const snapshot = await this.gateway.getCharge(payment.outTradeNo);
+    await this.db.update(payments).set({ lastSyncedAt: this.now() }).where(eq(payments.id, paymentId));
+
+    const target = mapProviderStatus(snapshot.providerStatus);
+    // PENDING nunca vem de uma consulta: quem chega aqui já está PENDING ou encerrado.
+    if (target === null || target === 'PENDING' || target === payment.status) return this.getPayment(paymentId);
+
+    const dedupeKey = `sync:${paymentId}:${snapshot.providerStatus}`;
+    if (snapshot.amountCents !== null && snapshot.amountCents !== payment.amountCents) {
+      await this.rejectEvent(payment.id, 'sync', dedupeKey, snapshot.providerStatus, snapshot.raw, 'valor divergente do pedido');
+      return this.getPayment(paymentId);
+    }
+
+    await this.changeStatus({
+      paymentId,
+      target,
+      source: this.gateway.name === 'mock' ? 'mock' : 'sync',
+      dedupeKey,
+      providerStatus: snapshot.providerStatus,
+      payload: snapshot.raw,
+      patch: target === 'FAILED' ? { failureReason: 'Pagamento recusado pela gateway.' } : undefined,
+    });
+    return this.getPayment(paymentId);
+  }
+
+  /**
+   * Processa uma notificação da Pagsmile cuja assinatura JÁ foi validada.
+   * Mesmo assim conferimos app_id, moeda e valor antes de aprovar qualquer coisa.
+   */
+  async handleNotification(notification: PagsmileNotification): Promise<ChangeOutcome | 'unknown-payment'> {
+    const [payment] = await this.db
+      .select()
+      .from(payments)
+      .where(eq(payments.outTradeNo, notification.out_trade_no))
+      .limit(1);
+    if (!payment) {
+      this.logger.warn({ outTradeNo: notification.out_trade_no }, 'webhook para pagamento desconhecido');
+      return 'unknown-payment';
+    }
+
+    const isRefundEvent = Boolean(notification.out_request_no);
+    const dedupeKey = `webhook:${notification.trade_no}:${notification.trade_status}:${notification.out_request_no ?? ''}`;
+    const reject = (note: string) =>
+      this.rejectEvent(payment.id, 'webhook', dedupeKey, notification.trade_status, notification, note);
+
+    if (this.deps.expectedAppId && notification.app_id && notification.app_id !== this.deps.expectedAppId) {
+      return reject('app_id não corresponde ao desta loja');
+    }
+    if (notification.currency && notification.currency.toUpperCase() !== 'BRL') {
+      return reject(`moeda inesperada: ${notification.currency}`);
+    }
+    if (payment.providerTradeNo && payment.providerTradeNo !== notification.trade_no) {
+      return reject('trade_no não corresponde à cobrança registrada');
+    }
+
+    const target = mapProviderStatus(notification.trade_status);
+    if (target === 'SUCCEEDED' && !isRefundEvent) {
+      // Sem valor, ou com valor diferente do pedido, não aprovamos.
+      const amountCents = notification.amount === undefined ? null : decimalStringToCents(notification.amount);
+      if (amountCents !== payment.amountCents) {
+        return reject(`valor divergente: esperado ${payment.amountCents}, recebido ${String(notification.amount)}`);
+      }
+    }
+
+    return this.changeStatus({
+      paymentId: payment.id,
+      target,
+      source: 'webhook',
+      dedupeKey,
+      providerStatus: notification.trade_status,
+      payload: notification,
+      patch: target === 'FAILED' ? { failureReason: 'Pagamento recusado pela gateway.' } : undefined,
+    });
+  }
+
+  /**
+   * Cancela um pedido que ainda não foi pago. Antes de cancelar, confere com a
+   * gateway se o pagamento não acabou de ser aprovado.
+   */
+  async cancelOrder(orderId: string): Promise<Order> {
+    const [existing] = await this.db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!existing) throw notFound('Pedido');
+    if (existing.status === 'CANCELED') return existing;
+
+    const active = await this.findActivePayment(orderId);
+    if (active?.status === 'PENDING') {
+      try {
+        await this.syncPayment(active.id, { force: true });
+      } catch (error) {
+        // Gateway fora do ar não impede o cancelamento: se um pagamento
+        // aparecer depois, ele fica marcado para revisão (needs_review).
+        this.logger.warn({ err: error, paymentId: active.id }, 'não foi possível conferir o pagamento antes de cancelar');
+      }
+    }
+
+    return this.db.transaction(async (tx) => {
+      const [order] = await tx.select().from(orders).where(eq(orders.id, orderId)).for('update');
+      if (!order) throw notFound('Pedido');
+      if (order.status === 'CANCELED') return order;
+      if (order.status !== 'AWAITING_PAYMENT') {
+        throw conflict('ORDER_NOT_CANCELABLE', 'Só é possível cancelar pedidos que ainda não foram pagos.', {
+          status: order.status,
+        });
+      }
+
+      const open = await tx
+        .select({ id: payments.id })
+        .from(payments)
+        .where(and(eq(payments.orderId, orderId), inArray(payments.status, [...ACTIVE_PAYMENT_STATUSES])));
+      for (const { id } of open) {
+        await this.changeStatusInTx(tx, {
+          paymentId: id,
+          target: 'CANCELED',
+          source: 'system',
+          dedupeKey: `system:${id}:canceled-by-customer`,
+        });
+      }
+
+      const [updated] = await tx
+        .update(orders)
+        .set({ status: 'CANCELED', updatedAt: this.now() })
+        .where(eq(orders.id, orderId))
+        .returning();
+      return updated ?? order;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+
+  private async findActivePayment(orderId: string): Promise<Payment | null> {
+    const [payment] = await this.db
+      .select()
+      .from(payments)
+      .where(and(eq(payments.orderId, orderId), inArray(payments.status, [...ACTIVE_PAYMENT_STATUSES])))
+      .limit(1);
+    return payment ?? null;
+  }
+
+  /** Devolve a cobrança em aberto se ela puder ser reutilizada; null se for preciso criar outra. */
+  private async resumeActivePayment(active: Payment): Promise<Payment | null> {
+    if (active.status === 'PENDING') return active;
+
+    // INITIATED: uma tentativa anterior não terminou de falar com a gateway.
+    const age = this.now().getTime() - active.createdAt.getTime();
+    if (age < INITIATED_GRACE_MS) {
+      throw conflict('PAYMENT_IN_PROGRESS', 'Já existe um pagamento sendo iniciado para este pedido. Tente de novo em instantes.');
+    }
+    await this.changeStatus({
+      paymentId: active.id,
+      target: 'FAILED',
+      source: 'system',
+      dedupeKey: `system:${active.id}:abandoned`,
+      patch: { failureReason: 'A criação da cobrança não foi concluída.' },
+    });
+    return null;
+  }
+
+  private changeStatus(change: StatusChange): Promise<ChangeOutcome> {
+    return this.db.transaction((tx) => this.changeStatusInTx(tx, change));
+  }
+
+  /**
+   * Único ponto do sistema que altera o status de um pagamento.
+   *
+   * 1. Registra o evento com uma chave de deduplicação: se o mesmo evento já
+   *    foi visto (webhook reentregue), não faz mais nada.
+   * 2. Trava pedido e pagamento (SELECT ... FOR UPDATE), sempre nesta ordem,
+   *    para que dois eventos concorrentes sejam avaliados um de cada vez.
+   * 3. Só aplica a mudança se a máquina de estados permitir.
+   * 4. Atualiza o pedido na mesma transação: pagamento aprovado e pedido pago
+   *    nunca ficam fora de sincronia.
+   */
+  private async changeStatusInTx(tx: DbOrTx, change: StatusChange): Promise<ChangeOutcome> {
+    const [event] = await tx
+      .insert(paymentEvents)
+      .values({
+        paymentId: change.paymentId,
+        source: change.source,
+        dedupeKey: change.dedupeKey,
+        providerStatus: change.providerStatus ?? null,
+        outcome: 'ignored',
+        payload: change.payload ?? null,
+      })
+      .onConflictDoNothing({ target: paymentEvents.dedupeKey })
+      .returning({ id: paymentEvents.id });
+    if (!event) return 'duplicate';
+
+    const finish = async (outcome: EventOutcome, note?: string): Promise<EventOutcome> => {
+      await tx.update(paymentEvents).set({ outcome, note: note ?? null }).where(eq(paymentEvents.id, event.id));
+      return outcome;
+    };
+
+    const [unlocked] = await tx
+      .select({ orderId: payments.orderId })
+      .from(payments)
+      .where(eq(payments.id, change.paymentId))
+      .limit(1);
+    if (!unlocked) throw new AppError(500, 'INTERNAL_ERROR', 'Pagamento inexistente ao aplicar evento.');
+
+    const [order] = await tx.select().from(orders).where(eq(orders.id, unlocked.orderId)).for('update');
+    const [payment] = await tx.select().from(payments).where(eq(payments.id, change.paymentId)).for('update');
+    if (!order || !payment) throw new AppError(500, 'INTERNAL_ERROR', 'Pedido inexistente ao aplicar evento.');
+
+    const { target } = change;
+    if (target === null) return finish('ignored', 'status sem efeito sobre o pagamento');
+    if (target === payment.status) return finish('ignored', 'pagamento já estava neste status');
+
+    if (!canTransition(payment.status, target)) {
+      // A gateway diz que entrou dinheiro em uma cobrança que já encerramos
+      // (ex.: cliente pagou depois de cancelar). Não aprovamos o pedido
+      // automaticamente, mas também não escondemos: fica marcado para revisão.
+      if (target === 'SUCCEEDED') {
+        await tx.update(payments).set({ needsReview: true, updatedAt: this.now() }).where(eq(payments.id, payment.id));
+        this.logger.error(
+          { paymentId: payment.id, orderId: order.id, from: payment.status },
+          'pagamento confirmado pela gateway em cobrança já encerrada: revisar e estornar',
+        );
+      }
+      return finish('rejected', `transição não permitida: ${payment.status} -> ${target}`);
+    }
+
+    if (target === 'SUCCEEDED' && order.status !== 'AWAITING_PAYMENT') {
+      await tx.update(payments).set({ needsReview: true, updatedAt: this.now() }).where(eq(payments.id, payment.id));
+      return finish('rejected', `pedido não aguarda pagamento (status ${order.status})`);
+    }
+
+    const now = this.now();
+    await tx
+      .update(payments)
+      .set({
+        ...change.patch,
+        status: target,
+        paidAt: target === 'SUCCEEDED' ? now : payment.paidAt,
+        updatedAt: now,
+      })
+      .where(eq(payments.id, payment.id));
+
+    if (target === 'SUCCEEDED') {
+      await tx.update(orders).set({ status: 'PAID', paidAt: now, updatedAt: now }).where(eq(orders.id, order.id));
+    } else if (target === 'REFUNDED' && order.status === 'PAID') {
+      await tx.update(orders).set({ status: 'REFUNDED', updatedAt: now }).where(eq(orders.id, order.id));
+    }
+
+    this.logger.info(
+      { paymentId: payment.id, orderId: order.id, from: payment.status, to: target, source: change.source },
+      'status do pagamento alterado',
+    );
+    return finish('applied');
+  }
+
+  /** Registra um evento recusado e marca o pagamento para revisão. */
+  private async rejectEvent(
+    paymentId: string,
+    source: EventSource,
+    dedupeKey: string,
+    providerStatus: string,
+    payload: unknown,
+    note: string,
+  ): Promise<ChangeOutcome> {
+    const inserted = await this.db
+      .insert(paymentEvents)
+      .values({ paymentId, source, dedupeKey, providerStatus, outcome: 'rejected', note, payload: payload ?? null })
+      .onConflictDoNothing({ target: paymentEvents.dedupeKey })
+      .returning({ id: paymentEvents.id });
+    if (inserted.length === 0) return 'duplicate';
+
+    await this.db.update(payments).set({ needsReview: true, updatedAt: this.now() }).where(eq(payments.id, paymentId));
+    this.logger.warn({ paymentId, source, providerStatus, note }, 'evento de pagamento recusado');
+    return 'rejected';
+  }
+}
+
+/** Código curto e legível do pedido, derivado do id (ex.: "3F9A2C1B"). */
+export function shortCode(orderId: string): string {
+  return orderId.replaceAll('-', '').slice(0, 8).toUpperCase();
+}
