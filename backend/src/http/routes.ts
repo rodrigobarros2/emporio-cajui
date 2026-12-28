@@ -1,6 +1,8 @@
-import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { webhookSecret, type Env } from '../config/env.js';
+import type { AdminService } from '../modules/admin/admin.service.js';
+import type { AuthService } from '../modules/auth/auth.service.js';
 import type { OrdersService } from '../modules/orders/orders.service.js';
 import { MockGateway } from '../modules/payments/gateway/mock.js';
 import { pagsmileNotificationSchema, verifyPagsmileSignature } from '../modules/payments/gateway/pagsmile-webhook.js';
@@ -8,17 +10,25 @@ import type { PaymentGateway } from '../modules/payments/gateway/types.js';
 import type { PaymentsService } from '../modules/payments/payments.service.js';
 import type { ProductsService } from '../modules/products/products.service.js';
 import { AppError } from '../shared/errors.js';
+import { route, type RouteDefinition } from './route-kit.js';
 import {
+  adminListOrdersQuerySchema,
+  adminOrderDetailSchema,
+  adminOrderListSchema,
   createOrderBodySchema,
   errorResponseSchema,
   idParamSchema,
   idempotencyHeaderSchema,
   listProductsQuerySchema,
+  loginBodySchema,
+  loginResponseSchema,
   orderSchema,
   paymentSchema,
   productListSchema,
   productSchema,
   simulateBodySchema,
+  toAdminOrderDetailDto,
+  toAdminOrderSummaryDto,
   toOrderDto,
   toPaymentDto,
   toProductDto,
@@ -30,231 +40,209 @@ export interface RouteDeps {
   products: ProductsService;
   orders: OrdersService;
   payments: PaymentsService;
+  auth: AuthService;
+  admin: AdminService;
+  /** Middlewares prontos, criados em app.ts. */
+  guards: {
+    /** Limite para rotas que criam recursos ou chamam a gateway. */
+    writeLimit: RequestHandler;
+    /** Limite para a reconsulta de pagamento. */
+    syncLimit: RequestHandler;
+    /** Limite contra tentativa e erro de senha. */
+    loginLimit: RequestHandler;
+    /** Exige token válido de administrador. */
+    requireAdmin: RequestHandler;
+  };
 }
 
-/**
- * Limite mais apertado para rotas que criam recursos ou chamam a gateway.
- * Nos testes automatizados o limite é desligado para não interferir na suíte.
- */
-const limit = (env: Env, max: number): { rateLimit: false | { max: number; timeWindow: string } } => ({
-  rateLimit: env.NODE_ENV === 'test' ? false : { max, timeWindow: '1 minute' },
-});
+const error = (description: string) => ({ description, schema: errorResponseSchema });
 
-export const productRoutes =
-  ({ products }: RouteDeps): FastifyPluginAsyncZod =>
-  async (app) => {
-    app.get(
-      '/products',
-      {
-        schema: {
-          tags: ['Produtos'],
-          summary: 'Lista produtos ativos, com busca, filtro por categoria e paginação',
-          querystring: listProductsQuerySchema,
-          response: { 200: productListSchema, 400: errorResponseSchema },
-        },
-      },
-      async (request) => {
-        const { page, pageSize, search, category } = request.query;
+export function productRoutes({ products }: RouteDeps): RouteDefinition[] {
+  return [
+    route({
+      method: 'get',
+      path: '/products',
+      tags: ['Produtos'],
+      summary: 'Lista produtos ativos, com busca, filtro por categoria e paginação',
+      query: listProductsQuerySchema,
+      responses: { 200: { description: 'Página de produtos', schema: productListSchema }, 400: error('Parâmetros inválidos') },
+      handler: async ({ query }) => {
+        const { page, pageSize, search, category } = query;
         const [{ items, total }, categories] = await Promise.all([
           products.list({ page, pageSize, search, category }),
           products.categories(),
         ]);
         return {
-          data: items.map(toProductDto),
-          meta: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)), categories },
+          body: {
+            data: items.map(toProductDto),
+            meta: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)), categories },
+          },
         };
       },
-    );
+    }),
+    route({
+      method: 'get',
+      path: '/products/:id',
+      tags: ['Produtos'],
+      summary: 'Detalhe de um produto',
+      params: idParamSchema,
+      responses: { 200: { description: 'Produto', schema: productSchema }, 404: error('Produto não encontrado') },
+      handler: async ({ params }) => ({ body: toProductDto(await products.getById(params.id)) }),
+    }),
+  ];
+}
 
-    app.get(
-      '/products/:id',
-      {
-        schema: {
-          tags: ['Produtos'],
-          summary: 'Detalhe de um produto',
-          params: idParamSchema,
-          response: { 200: productSchema, 404: errorResponseSchema },
-        },
+export function orderRoutes({ orders, payments, guards }: RouteDeps): RouteDefinition[] {
+  return [
+    route({
+      method: 'post',
+      path: '/orders',
+      tags: ['Pedidos'],
+      summary: 'Cria um pedido',
+      description:
+        'Os preços são calculados no servidor a partir do catálogo. Envie o header `Idempotency-Key` para que uma repetição da mesma requisição devolva o pedido já criado (resposta 200) em vez de criar outro.',
+      middlewares: [guards.writeLimit],
+      headers: idempotencyHeaderSchema,
+      body: createOrderBodySchema,
+      responses: {
+        200: { description: 'Pedido já existia para esta Idempotency-Key', schema: orderSchema },
+        201: { description: 'Pedido criado', schema: orderSchema },
+        400: error('Dados inválidos'),
+        422: error('Produto indisponível ou total fora do limite'),
       },
-      async (request) => toProductDto(await products.getById(request.params.id)),
-    );
-  };
-
-export const orderRoutes =
-  ({ env, orders, payments }: RouteDeps): FastifyPluginAsyncZod =>
-  async (app) => {
-    const writeLimit = limit(env, 20);
-
-    app.post(
-      '/orders',
-      {
-        config: writeLimit,
-        schema: {
-          tags: ['Pedidos'],
-          summary: 'Cria um pedido',
-          description:
-            'Os preços são calculados no servidor a partir do catálogo. Envie o header `Idempotency-Key` para que uma repetição da mesma requisição devolva o pedido já criado (resposta 200) em vez de criar outro.',
-          headers: idempotencyHeaderSchema,
-          body: createOrderBodySchema,
-          response: {
-            200: orderSchema.describe('Pedido já existia para esta Idempotency-Key'),
-            201: orderSchema,
-            400: errorResponseSchema,
-            422: errorResponseSchema,
-          },
-        },
-      },
-      async (request, reply) => {
-        const result = await orders.create(request.body, request.headers['idempotency-key']);
+      handler: async ({ body, headers }) => {
+        const result = await orders.create(body, headers['idempotency-key']);
         const payment = result.created ? null : await payments.latestPaymentForOrder(result.order.id);
-        return reply.status(result.created ? 201 : 200).send(toOrderDto(result.order, result.items, payment));
+        return { status: result.created ? 201 : 200, body: toOrderDto(result.order, result.items, payment) };
       },
-    );
-
-    app.get(
-      '/orders/:id',
-      {
-        schema: {
-          tags: ['Pedidos'],
-          summary: 'Consulta um pedido e sua tentativa de pagamento mais recente',
-          params: idParamSchema,
-          response: { 200: orderSchema, 404: errorResponseSchema },
-        },
+    }),
+    route({
+      method: 'get',
+      path: '/orders/:id',
+      tags: ['Pedidos'],
+      summary: 'Consulta um pedido e sua tentativa de pagamento mais recente',
+      params: idParamSchema,
+      responses: { 200: { description: 'Pedido', schema: orderSchema }, 404: error('Pedido não encontrado') },
+      handler: async ({ params }) => {
+        const { order, items } = await orders.getById(params.id);
+        return { body: toOrderDto(order, items, await payments.latestPaymentForOrder(order.id)) };
       },
-      async (request) => {
-        const { order, items } = await orders.getById(request.params.id);
-        return toOrderDto(order, items, await payments.latestPaymentForOrder(order.id));
+    }),
+    route({
+      method: 'post',
+      path: '/orders/:id/cancel',
+      tags: ['Pedidos'],
+      summary: 'Cancela um pedido que ainda não foi pago',
+      description:
+        'Antes de cancelar, a API confere com a gateway se o pagamento não acabou de ser aprovado. Cancelar um pedido já cancelado devolve 200.',
+      middlewares: [guards.writeLimit],
+      params: idParamSchema,
+      responses: {
+        200: { description: 'Pedido cancelado', schema: orderSchema },
+        404: error('Pedido não encontrado'),
+        409: error('O pedido já foi pago'),
       },
-    );
-
-    app.post(
-      '/orders/:id/cancel',
-      {
-        config: writeLimit,
-        schema: {
-          tags: ['Pedidos'],
-          summary: 'Cancela um pedido que ainda não foi pago',
-          description:
-            'Antes de cancelar, a API confere com a gateway se o pagamento não acabou de ser aprovado. Cancelar um pedido já cancelado devolve 200.',
-          params: idParamSchema,
-          response: { 200: orderSchema, 404: errorResponseSchema, 409: errorResponseSchema },
-        },
-      },
-      async (request) => {
-        const order = await payments.cancelOrder(request.params.id);
+      handler: async ({ params }) => {
+        const order = await payments.cancelOrder(params.id);
         const { items } = await orders.getById(order.id);
-        return toOrderDto(order, items, await payments.latestPaymentForOrder(order.id));
+        return { body: toOrderDto(order, items, await payments.latestPaymentForOrder(order.id)) };
       },
-    );
+    }),
+    route({
+      method: 'post',
+      path: '/orders/:id/payments',
+      tags: ['Pagamentos'],
+      summary: 'Inicia o pagamento PIX de um pedido',
+      description:
+        'Cria a cobrança na gateway e devolve o código PIX. É idempotente: se o pedido já tem uma cobrança em aberto, ela é devolvida com 200. Depois de uma falha ou expiração, chamar de novo cria uma nova tentativa.',
+      middlewares: [guards.writeLimit],
+      params: idParamSchema,
+      responses: {
+        200: { description: 'Cobrança em aberto já existente', schema: paymentSchema },
+        201: { description: 'Cobrança criada', schema: paymentSchema },
+        404: error('Pedido não encontrado'),
+        409: error('O pedido não está aguardando pagamento'),
+        502: error('A gateway falhou'),
+      },
+      handler: async ({ params }) => {
+        const { payment, created } = await payments.startPayment(params.id);
+        return { status: created ? 201 : 200, body: toPaymentDto(payment) };
+      },
+    }),
+  ];
+}
 
-    app.post(
-      '/orders/:id/payments',
-      {
-        config: writeLimit,
-        schema: {
-          tags: ['Pagamentos'],
-          summary: 'Inicia o pagamento PIX de um pedido',
-          description:
-            'Cria a cobrança na gateway e devolve o código PIX. É idempotente: se o pedido já tem uma cobrança em aberto, ela é devolvida com 200. Depois de uma falha ou expiração, chamar de novo cria uma nova tentativa.',
-          params: idParamSchema,
-          response: {
-            200: paymentSchema.describe('Cobrança em aberto já existente'),
-            201: paymentSchema,
-            404: errorResponseSchema,
-            409: errorResponseSchema,
-            502: errorResponseSchema,
-          },
-        },
+export function paymentRoutes({ payments, guards }: RouteDeps): RouteDefinition[] {
+  return [
+    route({
+      method: 'get',
+      path: '/payments/:id',
+      tags: ['Pagamentos'],
+      summary: 'Consulta o estado de um pagamento (leitura do banco, sem chamar a gateway)',
+      params: idParamSchema,
+      responses: { 200: { description: 'Pagamento', schema: paymentSchema }, 404: error('Pagamento não encontrado') },
+      handler: async ({ params }) => ({ body: toPaymentDto(await payments.getPayment(params.id)) }),
+    }),
+    route({
+      method: 'post',
+      path: '/payments/:id/sync',
+      tags: ['Pagamentos'],
+      summary: 'Reconsulta o pagamento na gateway e atualiza o estado local',
+      description:
+        'Usado como reconciliação quando o webhook não chega (por exemplo, com a API em localhost). O status só muda com base na resposta da gateway, nunca em dados enviados pelo cliente. Consultas ao mesmo pagamento são espaçadas em 5 segundos.',
+      middlewares: [guards.syncLimit],
+      params: idParamSchema,
+      responses: {
+        200: { description: 'Pagamento atualizado', schema: paymentSchema },
+        404: error('Pagamento não encontrado'),
+        502: error('A gateway falhou'),
       },
-      async (request, reply) => {
-        const { payment, created } = await payments.startPayment(request.params.id);
-        return reply.status(created ? 201 : 200).send(toPaymentDto(payment));
-      },
-    );
-  };
-
-export const paymentRoutes =
-  ({ env, payments }: RouteDeps): FastifyPluginAsyncZod =>
-  async (app) => {
-    app.get(
-      '/payments/:id',
-      {
-        schema: {
-          tags: ['Pagamentos'],
-          summary: 'Consulta o estado de um pagamento (leitura do banco, sem chamar a gateway)',
-          params: idParamSchema,
-          response: { 200: paymentSchema, 404: errorResponseSchema },
-        },
-      },
-      async (request) => toPaymentDto(await payments.getPayment(request.params.id)),
-    );
-
-    app.post(
-      '/payments/:id/sync',
-      {
-        config: limit(env, 30),
-        schema: {
-          tags: ['Pagamentos'],
-          summary: 'Reconsulta o pagamento na gateway e atualiza o estado local',
-          description:
-            'Usado como reconciliação quando o webhook não chega (por exemplo, com a API em localhost). O status só muda com base na resposta da gateway, nunca em dados enviados pelo cliente. Consultas ao mesmo pagamento são espaçadas em 5 segundos.',
-          params: idParamSchema,
-          response: { 200: paymentSchema, 404: errorResponseSchema, 502: errorResponseSchema },
-        },
-      },
-      async (request) => toPaymentDto(await payments.syncPayment(request.params.id)),
-    );
-  };
+      handler: async ({ params }) => ({ body: toPaymentDto(await payments.syncPayment(params.id)) }),
+    }),
+  ];
+}
 
 /**
- * Webhook da Pagsmile. Fica em um plugin próprio porque precisa do corpo bruto
- * (texto) para validar o HMAC; o parser de JSON é trocado apenas neste escopo.
+ * Webhook da Pagsmile. Esta rota é montada ANTES do parser de JSON e recebe o
+ * corpo como texto, porque o HMAC é calculado sobre os bytes exatos enviados.
  */
-export const webhookRoutes =
-  ({ env, payments }: RouteDeps): FastifyPluginAsyncZod =>
-  async (app) => {
-    app.removeContentTypeParser('application/json');
-    app.addContentTypeParser('application/json', { parseAs: 'string' }, (_request, body, done) => done(null, body));
-
-    app.post(
-      '/webhooks/pagsmile',
-      {
-        config: { rateLimit: false },
-        schema: {
-          tags: ['Webhooks'],
-          summary: 'Recebe notificações de pagamento da Pagsmile',
-          description:
-            'Exige o header `Pagsmile-Signature: t=<unix>,v2=<hmac-sha256>` calculado sobre o corpo bruto. Notificações repetidas são reconhecidas e não alteram o estado duas vezes. Responde `{"result":"success"}`, como a Pagsmile espera.',
-          headers: z.object({ 'pagsmile-signature': z.string().optional() }),
-          body: z.string().describe('JSON da notificação (lido como texto para validar a assinatura)'),
-          response: {
-            200: z.object({ result: z.literal('success') }),
-            400: errorResponseSchema,
-            401: errorResponseSchema,
-            503: errorResponseSchema,
-          },
-        },
+export function webhookRoutes({ env, payments }: RouteDeps): RouteDefinition[] {
+  return [
+    route({
+      method: 'post',
+      path: '/webhooks/pagsmile',
+      tags: ['Webhooks'],
+      summary: 'Recebe notificações de pagamento da Pagsmile',
+      description:
+        'Exige o header `Pagsmile-Signature: t=<unix>,v2=<hmac-sha256>` calculado sobre o corpo bruto. Notificações repetidas são reconhecidas e não alteram o estado duas vezes. Responde `{"result":"success"}`, como a Pagsmile espera.',
+      headers: z.object({ 'pagsmile-signature': z.string().optional() }),
+      responses: {
+        200: { description: 'Notificação recebida', schema: z.object({ result: z.literal('success') }) },
+        400: error('Corpo inválido'),
+        401: error('Assinatura inválida'),
+        503: error('Segredo de assinatura não configurado'),
       },
-      async (request) => {
+      handler: async ({ headers, req }) => {
         const secret = webhookSecret(env);
         if (!secret) {
           throw new AppError(503, 'WEBHOOK_NOT_CONFIGURED', 'Webhook indisponível: segredo de assinatura não configurado.');
         }
 
+        const rawBody = typeof req.body === 'string' ? req.body : '';
         const check = verifyPagsmileSignature({
-          rawBody: request.body,
-          header: request.headers['pagsmile-signature'],
+          rawBody,
+          header: headers['pagsmile-signature'],
           secret,
           toleranceSeconds: env.WEBHOOK_TOLERANCE_SECONDS,
         });
         if (!check.valid) {
-          request.log.warn({ reason: check.reason }, 'webhook com assinatura inválida');
+          req.log.warn({ reason: check.reason }, 'webhook com assinatura inválida');
           throw new AppError(401, 'INVALID_SIGNATURE', 'Assinatura do webhook inválida.');
         }
 
         let json: unknown;
         try {
-          json = JSON.parse(request.body);
+          json = JSON.parse(rawBody);
         } catch {
           throw new AppError(400, 'INVALID_PAYLOAD', 'Corpo do webhook não é um JSON válido.');
         }
@@ -264,40 +252,105 @@ export const webhookRoutes =
         }
 
         const outcome = await payments.handleNotification(notification.data);
-        request.log.info(
+        req.log.info(
           { outcome, outTradeNo: notification.data.out_trade_no, status: notification.data.trade_status },
           'webhook processado',
         );
-        return { result: 'success' as const };
+        return { body: { result: 'success' as const } };
       },
-    );
-  };
+    }),
+  ];
+}
+
+export function authRoutes({ auth, guards }: RouteDeps): RouteDefinition[] {
+  return [
+    route({
+      method: 'post',
+      path: '/auth/login',
+      tags: ['Autenticação'],
+      summary: 'Login do painel administrativo',
+      description: 'Devolve um JWT válido por 2 horas. A mensagem de erro é a mesma para e-mail inexistente e senha incorreta.',
+      middlewares: [guards.loginLimit],
+      body: loginBodySchema,
+      responses: {
+        200: { description: 'Autenticado', schema: loginResponseSchema },
+        400: error('Dados inválidos'),
+        401: error('E-mail ou senha incorretos'),
+        429: error('Muitas tentativas'),
+      },
+      handler: async ({ body }) => {
+        const { token, expiresIn, user } = await auth.login(body.email, body.password);
+        return { body: { token, tokenType: 'Bearer' as const, expiresIn, user } };
+      },
+    }),
+  ];
+}
+
+export function adminRoutes({ admin, guards }: RouteDeps): RouteDefinition[] {
+  return [
+    route({
+      method: 'get',
+      path: '/admin/orders',
+      tags: ['Administração'],
+      summary: 'Lista todos os pedidos, do mais recente para o mais antigo',
+      secured: true,
+      middlewares: [guards.requireAdmin],
+      query: adminListOrdersQuerySchema,
+      responses: {
+        200: { description: 'Página de pedidos', schema: adminOrderListSchema },
+        401: error('Token ausente, inválido ou expirado'),
+        403: error('Usuário sem permissão'),
+      },
+      handler: async ({ query }) => {
+        const { items, total } = await admin.listOrders(query);
+        return {
+          body: {
+            data: items.map(toAdminOrderSummaryDto),
+            meta: { page: query.page, pageSize: query.pageSize, total, totalPages: Math.max(1, Math.ceil(total / query.pageSize)) },
+          },
+        };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/admin/orders/:id',
+      tags: ['Administração'],
+      summary: 'Pedido completo: tentativas de pagamento e histórico de eventos',
+      secured: true,
+      middlewares: [guards.requireAdmin],
+      params: idParamSchema,
+      responses: {
+        200: { description: 'Pedido', schema: adminOrderDetailSchema },
+        401: error('Token ausente, inválido ou expirado'),
+        403: error('Usuário sem permissão'),
+        404: error('Pedido não encontrado'),
+      },
+      handler: async ({ params }) => ({ body: toAdminOrderDetailDto(await admin.getOrderDetail(params.id)) }),
+    }),
+  ];
+}
 
 /**
- * Rotas de desenvolvimento. Só são registradas com PAYMENT_PROVIDER=mock e
- * fora de produção; não existem quando a gateway real está em uso.
+ * Rotas de desenvolvimento. Só são registradas com PAYMENT_PROVIDER=mock;
+ * não existem quando a gateway real está em uso.
  */
-export const devRoutes =
-  ({ gateway, payments }: RouteDeps): FastifyPluginAsyncZod =>
-  async (app) => {
-    if (!(gateway instanceof MockGateway)) return;
-
-    app.post(
-      '/dev/payments/:id/simulate',
-      {
-        schema: {
-          tags: ['Desenvolvimento (mock)'],
-          summary: 'Simula o resultado de um pagamento na gateway falsa',
-          description: 'Disponível apenas com `PAYMENT_PROVIDER=mock`. Não existe na integração real.',
-          params: idParamSchema,
-          body: simulateBodySchema,
-          response: { 200: paymentSchema, 404: errorResponseSchema },
-        },
+export function devRoutes({ gateway, payments }: RouteDeps): RouteDefinition[] {
+  if (!(gateway instanceof MockGateway)) return [];
+  return [
+    route({
+      method: 'post',
+      path: '/dev/payments/:id/simulate',
+      tags: ['Desenvolvimento (mock)'],
+      summary: 'Simula o resultado de um pagamento na gateway falsa',
+      description: 'Disponível apenas com `PAYMENT_PROVIDER=mock`. Não existe na integração real.',
+      params: idParamSchema,
+      body: simulateBodySchema,
+      responses: { 200: { description: 'Pagamento atualizado', schema: paymentSchema }, 404: error('Pagamento não encontrado') },
+      handler: async ({ params, body }) => {
+        const payment = await payments.getPayment(params.id);
+        gateway.simulate(payment.outTradeNo, body.outcome);
+        return { body: toPaymentDto(await payments.syncPayment(payment.id, { force: true })) };
       },
-      async (request) => {
-        const payment = await payments.getPayment(request.params.id);
-        gateway.simulate(payment.outTradeNo, request.body.outcome);
-        return toPaymentDto(await payments.syncPayment(payment.id, { force: true }));
-      },
-    );
-  };
+    }),
+  ];
+}

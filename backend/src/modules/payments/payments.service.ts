@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import type { FastifyBaseLogger } from 'fastify';
+import type { Logger } from 'pino';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
   ACTIVE_PAYMENT_STATUSES,
@@ -22,7 +22,7 @@ import { canTransition, isActive, mapProviderStatus } from './state-machine.js';
 export interface PaymentsServiceDeps {
   db: Db;
   gateway: PaymentGateway;
-  logger: FastifyBaseLogger;
+  logger: Logger;
   /** URL pública da API, base da notify_url. */
   publicApiUrl: string;
   /** app_id esperado nas notificações (quando a gateway real está em uso). */
@@ -55,7 +55,7 @@ const SYNC_THROTTLE_MS = 5_000;
 export class PaymentsService {
   private readonly db: Db;
   private readonly gateway: PaymentGateway;
-  private readonly logger: FastifyBaseLogger;
+  private readonly logger: Logger;
   private readonly now: () => Date;
 
   constructor(private readonly deps: PaymentsServiceDeps) {

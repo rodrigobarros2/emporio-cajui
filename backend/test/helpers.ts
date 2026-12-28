@@ -1,20 +1,42 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import type { FastifyInstance } from 'fastify';
+import type { AddressInfo } from 'node:net';
 import { buildApp } from '../src/app.js';
 import { loadEnv, type Env } from '../src/config/env.js';
 import type { Db } from '../src/db/client.js';
 import * as schema from '../src/db/schema.js';
 import { seed } from '../src/db/seed.js';
+import { AuthService } from '../src/modules/auth/auth.service.js';
 import { MockGateway } from '../src/modules/payments/gateway/mock.js';
 import { signPagsmileBody } from '../src/modules/payments/gateway/pagsmile-webhook.js';
 
 export const WEBHOOK_SECRET = 'segredo-de-teste';
 export const APP_ID = '1600000000000001';
 
+export const JWT_SECRET = 'segredo-jwt-apenas-para-testes-0123456789';
+export const ADMIN = { email: 'admin@cajui.test', password: 'senha-de-teste-123' };
+
+export interface InjectOptions {
+  method: 'GET' | 'POST';
+  url: string;
+  headers?: Record<string, string>;
+  payload?: unknown;
+}
+
+export interface InjectResponse {
+  statusCode: number;
+  body: string;
+  json: () => any;
+}
+
+/** Cliente HTTP mínimo dos testes: faz requisições reais contra a API em uma porta local. */
+export interface TestApp {
+  inject: (options: InjectOptions) => Promise<InjectResponse>;
+}
+
 export interface TestContext {
-  app: FastifyInstance;
+  app: TestApp;
   db: Db;
   gateway: MockGateway;
   env: Env;
@@ -35,13 +57,35 @@ export async function createTestContext(): Promise<TestContext> {
     NODE_ENV: 'test',
     LOG_LEVEL: 'silent',
     DATABASE_URL: 'pglite://memory',
+    JWT_SECRET,
     PAYMENT_PROVIDER: 'mock',
     PAGSMILE_APP_ID: APP_ID,
     PAGSMILE_WEBHOOK_SECRET: WEBHOOK_SECRET,
   });
+  await new AuthService(db, JWT_SECRET).upsertAdmin(ADMIN.email, ADMIN.password);
+
   const gateway = new MockGateway();
-  const app = await buildApp({ env, db, gateway });
-  await app.ready();
+  const { app: expressApp } = buildApp({ env, db, gateway });
+  const server = await new Promise<import('node:http').Server>((resolve) => {
+    const listening = expressApp.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const app: TestApp = {
+    async inject({ method, url, headers = {}, payload }) {
+      const isText = typeof payload === 'string';
+      const response = await fetch(baseUrl + url, {
+        method,
+        headers: {
+          ...(payload !== undefined && !isText ? { 'content-type': 'application/json' } : {}),
+          ...headers,
+        },
+        body: payload === undefined ? undefined : isText ? payload : JSON.stringify(payload),
+      });
+      const body = await response.text();
+      return { statusCode: response.status, body, json: () => JSON.parse(body) };
+    },
+  };
 
   return {
     app,
@@ -49,7 +93,7 @@ export async function createTestContext(): Promise<TestContext> {
     gateway,
     env,
     close: async () => {
-      await app.close();
+      await new Promise((resolve) => server.close(resolve));
       await client.close();
     },
   };
@@ -62,13 +106,13 @@ export const validCustomer = {
   document: '529.982.247-25', // CPF de teste, matematicamente válido
 };
 
-export async function listProducts(app: FastifyInstance) {
+export async function listProducts(app: TestApp) {
   const response = await app.inject({ method: 'GET', url: '/api/products?pageSize=50' });
   return response.json().data as Array<{ id: string; priceCents: number; name: string }>;
 }
 
 /** Cria um pedido com 2 unidades do primeiro produto e 1 do segundo. */
-export async function createOrder(app: FastifyInstance, headers: Record<string, string> = {}) {
+export async function createOrder(app: TestApp, headers: Record<string, string> = {}) {
   const [first, second] = await listProducts(app);
   const response = await app.inject({
     method: 'POST',
@@ -85,13 +129,13 @@ export async function createOrder(app: FastifyInstance, headers: Record<string, 
   return { response, expectedTotal: first!.priceCents * 2 + second!.priceCents };
 }
 
-export async function startPayment(app: FastifyInstance, orderId: string) {
+export async function startPayment(app: TestApp, orderId: string) {
   return app.inject({ method: 'POST', url: `/api/orders/${orderId}/payments` });
 }
 
 /** Envia uma notificação assinada como a Pagsmile faria. */
 export async function sendWebhook(
-  app: FastifyInstance,
+  app: TestApp,
   body: Record<string, unknown>,
   options: { secret?: string; timestamp?: number; signature?: string; omitHeader?: boolean } = {},
 ) {
@@ -107,4 +151,10 @@ export async function sendWebhook(
     },
     payload: rawBody,
   });
+}
+
+/** Faz login como administrador e devolve o header Authorization pronto. */
+export async function adminAuthHeader(app: TestApp): Promise<Record<string, string>> {
+  const response = await app.inject({ method: 'POST', url: '/api/auth/login', payload: ADMIN });
+  return { authorization: `Bearer ${response.json().token}` };
 }

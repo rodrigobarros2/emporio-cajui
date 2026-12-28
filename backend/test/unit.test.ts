@@ -122,7 +122,7 @@ describe('assinatura do webhook', () => {
 });
 
 describe('configuração', () => {
-  const base = { DATABASE_URL: 'postgres://u:p@localhost:5432/db' };
+  const base = { DATABASE_URL: 'postgres://u:p@localhost:5432/db', JWT_SECRET: 'x'.repeat(32) };
 
   it('exige credenciais quando o provedor é pagsmile', () => {
     expect(() => loadEnv({ ...base, PAYMENT_PROVIDER: 'pagsmile' })).toThrow(/PAGSMILE_APP_ID/);
@@ -132,6 +132,10 @@ describe('configuração', () => {
     expect(() => loadEnv({ ...base, PAYMENT_PROVIDER: 'pagsmile', PAGSMILE_APP_ID: '', PAGSMILE_SECURITY_KEY: '' })).toThrow(
       /PAGSMILE_SECURITY_KEY/,
     );
+  });
+
+  it('exige um JWT_SECRET longo', () => {
+    expect(() => loadEnv({ ...base, PAYMENT_PROVIDER: 'mock', JWT_SECRET: 'curto' })).toThrow(/JWT_SECRET/);
   });
 
   it('sobe em modo mock sem credenciais', () => {

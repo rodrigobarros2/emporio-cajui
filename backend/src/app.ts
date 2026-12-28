@@ -1,20 +1,25 @@
-import cors from '@fastify/cors';
-import helmet from '@fastify/helmet';
-import rateLimit from '@fastify/rate-limit';
-import swagger from '@fastify/swagger';
-import swaggerUi from '@fastify/swagger-ui';
-import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
-import {
-  hasZodFastifySchemaValidationErrors,
-  isResponseSerializationError,
-  jsonSchemaTransform,
-  serializerCompiler,
-  validatorCompiler,
-} from 'fastify-type-provider-zod';
-import { z } from 'zod';
+import cors from 'cors';
+import express, { Router, type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import helmet from 'helmet';
+import { pino, type Logger } from 'pino';
+import { pinoHttp } from 'pino-http';
+import swaggerUi from 'swagger-ui-express';
 import type { Env } from './config/env.js';
 import type { Db } from './db/client.js';
-import { devRoutes, orderRoutes, paymentRoutes, productRoutes, webhookRoutes, type RouteDeps } from './http/routes.js';
+import { RequestValidationError, buildOpenApiDocument, registerRoutes } from './http/route-kit.js';
+import {
+  adminRoutes,
+  authRoutes,
+  devRoutes,
+  orderRoutes,
+  paymentRoutes,
+  productRoutes,
+  webhookRoutes,
+  type RouteDeps,
+} from './http/routes.js';
+import { AdminService } from './modules/admin/admin.service.js';
+import { AuthService } from './modules/auth/auth.service.js';
 import { OrdersService } from './modules/orders/orders.service.js';
 import { MockGateway } from './modules/payments/gateway/mock.js';
 import { PagsmileGateway } from './modules/payments/gateway/pagsmile.js';
@@ -29,6 +34,13 @@ export interface AppOptions {
   /** Permite injetar outra gateway (usado nos testes). */
   gateway?: PaymentGateway;
 }
+
+export interface BuiltApp {
+  app: Express;
+  logger: Logger;
+}
+
+const API_PREFIX = '/api';
 
 export function createGateway(env: Env): PaymentGateway {
   if (env.PAYMENT_PROVIDER === 'mock') {
@@ -46,148 +58,195 @@ export function createGateway(env: Env): PaymentGateway {
   });
 }
 
-export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
+/** Limite de requisições por IP. Nos testes automatizados fica desligado. */
+function limiter(env: Env, max: number): RequestHandler {
+  if (env.NODE_ENV === 'test') return (_req, _res, next) => next();
+  return rateLimit({
+    windowMs: 60_000,
+    limit: max,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    handler: (_req, res) => {
+      res.status(429).json({
+        error: { code: 'RATE_LIMITED', message: 'Muitas requisições em pouco tempo. Aguarde um minuto e tente de novo.' },
+      });
+    },
+  });
+}
+
+/** Exige `Authorization: Bearer <jwt>` de um usuário com papel de administrador. */
+function requireAdmin(auth: AuthService): RequestHandler {
+  return (req, res, next) => {
+    const header = req.headers.authorization ?? '';
+    const [scheme, token] = header.split(' ');
+    if (scheme?.toLowerCase() !== 'bearer' || !token) {
+      throw new AppError(401, 'UNAUTHENTICATED', 'Faça login para continuar.');
+    }
+    const user = auth.verifyToken(token);
+    if (user.role !== 'admin') {
+      throw new AppError(403, 'FORBIDDEN', 'Você não tem permissão para acessar este recurso.');
+    }
+    res.locals.user = user;
+    next();
+  };
+}
+
+export function buildApp(options: AppOptions): BuiltApp {
   const { env, db } = options;
   const gateway = options.gateway ?? createGateway(env);
 
-  const app = Fastify({
-    logger: {
-      level: env.LOG_LEVEL,
-      // Logs estruturados (JSON). Nunca registram credenciais nem assinaturas.
-      redact: ['req.headers.authorization', 'req.headers["pagsmile-signature"]', 'req.headers.cookie'],
-    },
-    // Atrás de proxy (Docker, deploy), usa o IP real do cliente no rate limit.
-    trustProxy: true,
-    bodyLimit: 100 * 1024,
+  // Logs estruturados (JSON). Nunca registram credenciais nem assinaturas.
+  const logger = pino({
+    level: env.LOG_LEVEL,
+    redact: ['req.headers.authorization', 'req.headers["pagsmile-signature"]', 'req.headers.cookie'],
   });
-
-  app.setValidatorCompiler(validatorCompiler);
-  app.setSerializerCompiler(serializerCompiler);
-
-  await app.register(helmet, {
-    // CSP relaxada apenas o necessário para a Swagger UI funcionar.
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'validator.swagger.io'],
-      },
-    },
-  });
-  await app.register(cors, {
-    origin: env.FRONTEND_URL.split(',').map((origin) => origin.trim()),
-    methods: ['GET', 'POST', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Idempotency-Key'],
-  });
-  await app.register(rateLimit, {
-    max: env.NODE_ENV === 'test' ? 10_000 : 120,
-    timeWindow: '1 minute',
-  });
-
-  await app.register(swagger, {
-    openapi: {
-      info: {
-        title: 'Empório Cajuí API',
-        description:
-          'API REST de produtos, pedidos e pagamentos PIX (Pagsmile, ambiente sandbox). Valores monetários são sempre inteiros em centavos.',
-        version: '1.0.0',
-      },
-      servers: [{ url: env.PUBLIC_API_URL }],
-      tags: [
-        { name: 'Produtos' },
-        { name: 'Pedidos' },
-        { name: 'Pagamentos' },
-        { name: 'Webhooks' },
-        { name: 'Infra' },
-      ],
-    },
-    transform: jsonSchemaTransform,
-  });
-  await app.register(swaggerUi, { routePrefix: '/docs' });
-
-  app.setErrorHandler((error: FastifyError | AppError, request, reply) => {
-    if (hasZodFastifySchemaValidationErrors(error)) {
-      return reply.status(400).send({
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Dados inválidos. Confira os campos indicados.',
-          details: error.validation.map((issue) => ({
-            field: issue.instancePath.replace(/^\//, '').replaceAll('/', '.') || error.validationContext,
-            message: issue.message,
-          })),
-        },
-      });
-    }
-
-    if (error instanceof AppError) {
-      if (error.statusCode >= 500) request.log.error({ err: error }, error.message);
-      return reply.status(error.statusCode).send({
-        error: { code: error.code, message: error.message, details: error.details },
-      });
-    }
-
-    if (isResponseSerializationError(error)) {
-      request.log.error({ err: error }, 'resposta fora do contrato');
-    } else if (typeof error.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500) {
-      // Erros do próprio Fastify: JSON malformado, corpo grande demais, rate limit...
-      return reply.status(error.statusCode).send({
-        error: { code: error.code ?? 'BAD_REQUEST', message: error.message },
-      });
-    } else {
-      request.log.error({ err: error }, 'erro não tratado');
-    }
-
-    // Nunca devolve detalhes internos (stack, SQL) para o cliente.
-    return reply.status(500).send({
-      error: { code: 'INTERNAL_ERROR', message: 'Erro interno. Tente novamente em instantes.' },
-    });
-  });
-
-  app.setNotFoundHandler((request, reply) =>
-    reply.status(404).send({
-      error: { code: 'ROUTE_NOT_FOUND', message: `Rota ${request.method} ${request.url} não existe.` },
-    }),
-  );
 
   const products = new ProductsService(db);
   const orders = new OrdersService(db, products);
   const payments = new PaymentsService({
     db,
     gateway,
-    logger: app.log,
+    logger,
     publicApiUrl: env.PUBLIC_API_URL,
     expectedAppId: gateway.name === 'pagsmile' ? env.PAGSMILE_APP_ID : undefined,
   });
-  const deps: RouteDeps = { env, gateway, products, orders, payments };
+  const auth = new AuthService(db, env.JWT_SECRET);
+  const admin = new AdminService(db);
 
-  app.get(
-    '/health',
-    {
-      schema: {
-        tags: ['Infra'],
-        summary: 'Verifica se a API e o banco estão respondendo',
-        response: {
-          200: z.object({ status: z.literal('ok'), paymentProvider: z.string() }),
+  const deps: RouteDeps = {
+    env,
+    gateway,
+    products,
+    orders,
+    payments,
+    auth,
+    admin,
+    guards: {
+      writeLimit: limiter(env, 20),
+      syncLimit: limiter(env, 30),
+      loginLimit: limiter(env, 10),
+      requireAdmin: requireAdmin(auth),
+    },
+  };
+
+  const app = express();
+  app.disable('x-powered-by');
+  // Atrás de proxy (Docker, load balancer), usa o IP real do cliente no rate limit.
+  app.set('trust proxy', 1);
+
+  app.use(pinoHttp({ logger }));
+  app.use(
+    helmet({
+      // CSP relaxada apenas o necessário para a Swagger UI funcionar.
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", "'unsafe-inline'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:'],
         },
       },
-    },
-    async () => {
-      await db.execute('select 1');
-      return { status: 'ok' as const, paymentProvider: gateway.name };
-    },
+    }),
+  );
+  app.use(
+    cors({
+      origin: env.FRONTEND_URL.split(',').map((origin) => origin.trim()),
+      methods: ['GET', 'POST', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Idempotency-Key', 'Authorization'],
+    }),
   );
 
-  await app.register(
-    async (api) => {
-      await api.register(productRoutes(deps));
-      await api.register(orderRoutes(deps));
-      await api.register(paymentRoutes(deps));
-      await api.register(webhookRoutes(deps));
-      await api.register(devRoutes(deps));
-    },
-    { prefix: '/api' },
-  );
+  const validateResponses = env.NODE_ENV === 'test';
 
-  return app;
+  // 1) Webhook: corpo bruto como texto, sem limite de requisições (quem chama é a gateway).
+  const webhookDefinitions = webhookRoutes(deps);
+  const webhookRouter = Router();
+  // O parser de texto vale só para /webhooks; as outras rotas seguem para o parser de JSON.
+  webhookRouter.use('/webhooks', express.text({ type: () => true, limit: '100kb' }));
+  registerRoutes(webhookRouter, webhookDefinitions, { validateResponses });
+  app.use(API_PREFIX, webhookRouter);
+
+  // 2) Demais rotas: JSON e limite global.
+  const apiDefinitions = [
+    ...productRoutes(deps),
+    ...orderRoutes(deps),
+    ...paymentRoutes(deps),
+    ...authRoutes(deps),
+    ...adminRoutes(deps),
+    ...devRoutes(deps),
+  ];
+  const apiRouter = Router();
+  apiRouter.use(limiter(env, 120));
+  apiRouter.use(express.json({ limit: '100kb' }));
+  registerRoutes(apiRouter, apiDefinitions, { validateResponses });
+  app.use(API_PREFIX, apiRouter);
+
+  app.get('/health', async (_req, res) => {
+    await db.execute('select 1');
+    res.json({ status: 'ok', paymentProvider: gateway.name });
+  });
+
+  const openApiDocument = buildOpenApiDocument([...apiDefinitions, ...webhookDefinitions], {
+    title: 'Empório Cajuí API',
+    description:
+      'API REST de produtos, pedidos e pagamentos PIX (Pagsmile, ambiente sandbox). Valores monetários são sempre inteiros em centavos.',
+    version: '1.0.0',
+    serverUrl: env.PUBLIC_API_URL,
+    basePath: API_PREFIX,
+  });
+  app.get('/docs/json', (_req, res) => {
+    res.json(openApiDocument);
+  });
+  app.use('/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument, { customSiteTitle: 'Empório Cajuí API' }));
+
+  app.use((req, res) => {
+    res.status(404).json({
+      error: { code: 'ROUTE_NOT_FOUND', message: `Rota ${req.method} ${req.path} não existe.` },
+    });
+  });
+
+  const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
+    if (error instanceof RequestValidationError) {
+      res.status(400).json({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Dados inválidos. Confira os campos indicados.',
+          details: error.issues.map((issue) => ({
+            field: issue.path.join('.') || error.location,
+            message: issue.message,
+          })),
+        },
+      });
+      return;
+    }
+
+    if (error instanceof AppError) {
+      if (error.statusCode >= 500) req.log.error({ err: error }, error.message);
+      res.status(error.statusCode).json({
+        error: { code: error.code, message: error.message, details: error.details },
+      });
+      return;
+    }
+
+    // Erros do parser de corpo do Express: JSON malformado ou grande demais.
+    const type = (error as { type?: string }).type;
+    if (type === 'entity.parse.failed') {
+      res.status(400).json({ error: { code: 'INVALID_JSON', message: 'O corpo da requisição não é um JSON válido.' } });
+      return;
+    }
+    if (type === 'entity.too.large') {
+      res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'O corpo da requisição é grande demais.' } });
+      return;
+    }
+
+    // Qualquer outra coisa é erro nosso: registra tudo no log e não devolve
+    // detalhes internos (stack, SQL) para o cliente.
+    req.log.error({ err: error }, 'erro não tratado');
+    res.status(500).json({
+      error: { code: 'INTERNAL_ERROR', message: 'Erro interno. Tente novamente em instantes.' },
+    });
+  };
+  app.use(errorHandler);
+
+  return { app, logger };
 }
