@@ -6,6 +6,8 @@ A pessoa escolhe produtos, informa seus dados, recebe um código PIX com prazo d
 
 > Loja de demonstração: nenhum produto é enviado e os pagamentos rodam em ambiente de teste.
 
+**Loja no ar:** https://emporio-cajui.onrender.com (hospedagem gratuita: depois de 15 minutos sem visitas, o primeiro acesso leva cerca de um minuto)
+
 **Para rodar na sua máquina em um comando, sem credenciais** (gateway simulada, [entenda por quê](#modo-sem-credenciais-mock)):
 
 ```bash
@@ -279,4 +281,6 @@ O porquê das escolhas de arquitetura está em [`docs/decisoes.md`](docs/decisoe
 ## Links
 
 - Repositório: https://github.com/rodrigobarros2/emporio-cajui
-- Deploy: AWS (EC2, RDS e CloudWatch), criado pelo CloudFormation em [`deploy/aws`](deploy/aws/README.md). A loja foi publicada e testada na AWS em dezembro de 2026 e depois desligada, para não gerar custo. O mesmo arquivo recria tudo
+- Loja no ar: https://emporio-cajui.onrender.com, com a [documentação da API](https://emporio-cajui.onrender.com/docs/). Usa o ambiente de testes da Juntos Se Faz, então nenhum PIX é cobrado de verdade
+- Deploy atual, gratuito: Render e Neon, em [`deploy/render`](deploy/render/README.md)
+- Deploy anterior: AWS (EC2, RDS e CloudWatch), criado pelo CloudFormation em [`deploy/aws`](deploy/aws/README.md). A loja foi publicada e testada na AWS em dezembro de 2026 e depois desligada, para não gerar custo. O mesmo arquivo recria tudo
