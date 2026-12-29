@@ -150,6 +150,11 @@ export function OrderPage() {
       <h1 className="text-3xl font-extrabold sm:text-4xl">Pedido {order.code}</h1>
       <p className="mt-1 text-sombra">Feito em {formatDateTime(order.createdAt)}</p>
 
+      {/* Antes do QR code: quem testa precisa saber logo que este PIX não é pagável. */}
+      {order.payment && order.payment.provider in SIMULATED_GATEWAYS && view === 'awaiting' && (
+        <SimulationPanel payment={order.payment} onDone={refresh} />
+      )}
+
       <section className="comprovante mt-6 px-5 pb-10 pt-8 sm:px-8" aria-labelledby="titulo-status">
         {/* aria-live: leitores de tela anunciam a mudança de estado sem recarregar a página. */}
         <div aria-live="polite">
@@ -255,10 +260,6 @@ export function OrderPage() {
             onConfirm={() => cancelOrder.mutate()}
           />
         </div>
-      )}
-
-      {order.payment && order.payment.provider in SIMULATED_GATEWAYS && view === 'awaiting' && (
-        <SimulationPanel payment={order.payment} onDone={refresh} />
       )}
     </div>
   );
@@ -464,22 +465,22 @@ function SimulationPanel({ payment, onDone }: { payment: Payment; onDone: () => 
   });
 
   return (
-    <aside className="mt-8 rounded-xl border-2 border-dashed border-sombra bg-white p-4" aria-labelledby="titulo-simulacao">
+    <aside className="mt-6 rounded-xl border-2 border-dashed border-sombra bg-white p-4" aria-labelledby="titulo-simulacao">
       <h2 id="titulo-simulacao" className="text-lg font-bold">
         Modo demonstração
       </h2>
       <p className="mt-1 text-sm text-sombra">
         {SIMULATED_GATEWAYS[payment.provider]}
       </p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" className="btn btn-primario" disabled={simulate.isPending} onClick={() => simulate.mutate('SUCCESS')}>
-          Simular aprovação
+      <div className="mt-3 grid grid-cols-3 gap-2" role="group" aria-label="Simular resultado do pagamento">
+        <button type="button" className="btn btn-primario px-2" disabled={simulate.isPending} onClick={() => simulate.mutate('SUCCESS')}>
+          Aprovar
         </button>
-        <button type="button" className="btn btn-contorno" disabled={simulate.isPending} onClick={() => simulate.mutate('REFUSED')}>
-          Simular recusa
+        <button type="button" className="btn btn-contorno px-2" disabled={simulate.isPending} onClick={() => simulate.mutate('REFUSED')}>
+          Recusar
         </button>
-        <button type="button" className="btn btn-contorno" disabled={simulate.isPending} onClick={() => simulate.mutate('EXPIRED')}>
-          Simular expiração
+        <button type="button" className="btn btn-contorno px-2" disabled={simulate.isPending} onClick={() => simulate.mutate('EXPIRED')}>
+          Expirar
         </button>
       </div>
       {simulate.isError && <p className="mt-2 text-sm font-semibold text-caju">{errorMessage(simulate.error)}</p>}

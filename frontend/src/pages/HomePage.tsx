@@ -70,7 +70,7 @@ export function HomePage() {
         </div>
 
         {categories.length > 0 && (
-          <div className="mt-4 flex gap-2 overflow-x-auto pb-2" role="group" aria-label="Filtrar por categoria">
+          <div className="mt-4 flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none]" role="group" aria-label="Filtrar por categoria">
             <CategoryChip label="Todos" active={!category} onClick={() => setCategory(undefined)} />
             {categories.map((name) => (
               <CategoryChip key={name} label={name} active={category === name} onClick={() => setCategory(name)} />

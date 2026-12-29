@@ -74,7 +74,7 @@ export const seedProducts: NewProduct[] = [
     description: 'Licor artesanal curtido por seis meses. Venda permitida apenas para maiores de 18 anos.',
     category: 'Bebidas',
     priceCents: 4590,
-    emoji: '🍶',
+    emoji: '🍷',
     accentColor: '#6E4A7E',
   },
   {

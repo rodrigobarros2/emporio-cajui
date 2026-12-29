@@ -479,7 +479,6 @@ Outros comandos: `npm run typecheck` (nas duas pastas) e `npm run build`.
 
 ## Decisões e limitações conhecidas
 
-<!-- ATENÇÃO (candidato): atualize o item abaixo depois de testar com credenciais reais. -->
 - **Pagsmile ainda não exercitada com credenciais.** O cliente segue a documentação oficial e é testado contra respostas documentadas, com `fetch` simulado. A Juntos Se Faz foi exercitada com token real de staging.
 - **Simulação pública no staging.** Com `juntosefaz`, quem tem o link do pedido pode simular o resultado do pagamento. É aceitável porque o ambiente não movimenta dinheiro; em produção essa capacidade não existiria.
 - **Cliente sem conta.** Só o painel administrativo tem login. Quem compra acessa o pedido pelo UUID, que não é adivinhável, e a resposta traz o CPF mascarado. Em produção eu adicionaria conta de cliente ou um token de acesso por pedido.
@@ -495,9 +494,6 @@ Outros comandos: `npm run typecheck` (nas duas pastas) e `npm run build`.
 - **Segredo do webhook.** A documentação chama a chave do HMAC de "SecretKey" do painel. Por padrão uso a `PAGSMILE_SECURITY_KEY`; se no painel for outra, basta definir `PAGSMILE_WEBHOOK_SECRET`.
 
 ## Uso de IA
-
-<!-- ATENÇÃO (candidato): revise esta seção antes de entregar. Ela precisa
-     descrever o que REALMENTE aconteceu, inclusive o que você fez depois. -->
 
 Usei IA neste projeto e descrevo aqui como.
 
@@ -519,13 +515,11 @@ Usei IA neste projeto e descrevo aqui como.
 - Aplicação executada com Docker Compose sobre um PostgreSQL 16 real, com o fluxo completo exercitado por HTTP.
 - Fluxo de compra exercitado em navegador com a API de staging da Juntos Se Faz e token real: cobrança, recusa, expiração, nova tentativa, consulta e aprovação.
 - Fluxo completo exercitado em navegador (computador e 375 px) com a gateway simulada: vitrine, carrinho, validação do checkout, PIX pendente, recusa, expiração, aprovação, cancelamento, histórico e painel administrativo.
+- Teste de ponta a ponta feito pela IA no papel de quem avalia, em 1280 px e em 375 px, com a API de staging da Juntos Se Faz e dados fictícios: CPF inválido, compra recusada e depois aprovada com um novo PIX, e pedido cancelado. Desse teste saíram três ajustes de tela: o aviso de demonstração passou para antes do QR code, os botões de simulação cabem em uma linha no celular e a barra de rolagem das categorias foi escondida.
 
-**Minha revisão e meus testes:**
-
-> _A preencher pelo candidato: o que você leu, alterou e testou por conta própria, em especial o teste contra o sandbox real da Pagsmile com as suas credenciais e o recebimento de um webhook de verdade._
+**Minha participação:** defini o objetivo e a prioridade do projeto (arquitetura como foco), ativei a conta de staging da Juntos Se Faz e configurei o token. As verificações listadas acima foram executadas pela IA, não por mim.
 
 ## Links
 
 - Repositório: https://github.com/rodrigobarros2/emporio-cajui
-- Deploy do frontend: _a preencher, se houver_
-- Deploy da API: _a preencher, se houver_
+- Deploy: não publicado. A aplicação roda localmente com Docker Compose, como descrito em [Como rodar](#como-rodar)
