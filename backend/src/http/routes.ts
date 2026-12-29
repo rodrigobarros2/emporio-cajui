@@ -4,7 +4,6 @@ import { webhookSecret, type Env } from '../config/env.js';
 import type { AdminService } from '../modules/admin/admin.service.js';
 import type { AuthService } from '../modules/auth/auth.service.js';
 import type { OrdersService } from '../modules/orders/orders.service.js';
-import { MockGateway } from '../modules/payments/gateway/mock.js';
 import { pagsmileNotificationSchema, verifyPagsmileSignature } from '../modules/payments/gateway/pagsmile-webhook.js';
 import type { PaymentGateway } from '../modules/payments/gateway/types.js';
 import type { PaymentsService } from '../modules/payments/payments.service.js';
@@ -331,26 +330,23 @@ export function adminRoutes({ admin, guards }: RouteDeps): RouteDefinition[] {
 }
 
 /**
- * Rotas de desenvolvimento. Só são registradas com PAYMENT_PROVIDER=mock;
- * não existem quando a gateway real está em uso.
+ * Rota de simulação. Só é registrada quando a gateway em uso sabe simular
+ * (`mock`); com a Pagsmile ela não existe.
  */
 export function devRoutes({ gateway, payments }: RouteDeps): RouteDefinition[] {
-  if (!(gateway instanceof MockGateway)) return [];
+  if (!gateway.simulate) return [];
   return [
     route({
       method: 'post',
       path: '/dev/payments/:id/simulate',
-      tags: ['Desenvolvimento (mock)'],
-      summary: 'Simula o resultado de um pagamento na gateway falsa',
-      description: 'Disponível apenas com `PAYMENT_PROVIDER=mock`. Não existe na integração real.',
+      tags: ['Simulação (mock)'],
+      summary: 'Simula o resultado de um pagamento',
+      description: 
+        'Disponível apenas com `PAYMENT_PROVIDER=mock`. Não existe com a gateway real.',
       params: idParamSchema,
       body: simulateBodySchema,
-      responses: { 200: { description: 'Pagamento atualizado', schema: paymentSchema }, 404: error('Pagamento não encontrado') },
-      handler: async ({ params, body }) => {
-        const payment = await payments.getPayment(params.id);
-        gateway.simulate(payment.outTradeNo, body.outcome);
-        return { body: toPaymentDto(await payments.syncPayment(payment.id, { force: true })) };
-      },
+      responses: { 200: { description: 'Pagamento atualizado', schema: paymentSchema }, 404: error('Pagamento não encontrado'), 409: error('Pagamento criado em outra gateway'), 502: error('Falha na gateway') },
+      handler: async ({ params, body }) => ({ body: toPaymentDto(await payments.simulatePayment(params.id, body.outcome)) }),
     }),
   ];
 }

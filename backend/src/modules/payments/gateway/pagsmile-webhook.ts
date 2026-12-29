@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import type { PaymentStatus } from '../../../db/schema.js';
 
 export type SignatureCheck =
   | { valid: true }
@@ -96,4 +97,34 @@ const AUDIT_FIELDS = [
  */
 export function toAuditPayload(payload: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(AUDIT_FIELDS.filter((field) => payload[field] != null).map((field) => [field, payload[field]]));
+}
+
+/**
+ * Traduz o trade_status da Pagsmile para o nosso estado. Devolve null para
+ * estados que não mudam o pagamento do nosso ponto de vista (ex.: disputas em
+ * andamento), que são apenas registrados no histórico.
+ */
+export function mapPagsmileStatus(tradeStatus: string): PaymentStatus | null {
+  switch (tradeStatus.toUpperCase()) {
+    case 'SUCCESS':
+      return 'SUCCEEDED';
+    case 'INITIAL':
+    case 'PROCESSING':
+    case 'RISK_CONTROLLING':
+      return 'PENDING';
+    case 'CANCEL':
+    case 'CANCELED':
+    case 'CANCELLED':
+      return 'CANCELED';
+    case 'EXPIRED':
+      return 'EXPIRED';
+    case 'REFUSED':
+    case 'FAILED':
+      return 'FAILED';
+    case 'REFUNDED':
+    case 'CHARGEBACK':
+      return 'REFUNDED';
+    default:
+      return null;
+  }
 }

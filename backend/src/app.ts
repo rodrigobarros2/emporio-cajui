@@ -48,6 +48,7 @@ export interface BuiltApp {
 
 const API_PREFIX = '/api';
 
+/** A validação do env garante que as credenciais do provedor escolhido existem. */
 export function createGateway(env: Env): PaymentGateway {
   if (env.PAYMENT_PROVIDER === 'mock') {
     if (env.NODE_ENV === 'production') {
@@ -57,7 +58,6 @@ export function createGateway(env: Env): PaymentGateway {
   }
   return new PagsmileGateway({
     baseUrl: env.PAGSMILE_BASE_URL,
-    // A validação do env garante que existem quando o provedor é pagsmile.
     appId: env.PAGSMILE_APP_ID!,
     securityKey: env.PAGSMILE_SECURITY_KEY!,
     timeoutMs: env.PAGSMILE_TIMEOUT_MS,

@@ -9,6 +9,7 @@ import {
   type Product,
 } from '../db/schema.js';
 import type { AdminOrderDetail, AdminOrderSummary } from '../modules/admin/admin.service.js';
+import { SIMULATED_OUTCOMES } from '../modules/payments/gateway/types.js';
 import { shortCode } from '../modules/payments/payments.service.js';
 import { isValidCpf, maskCpf, onlyDigits } from '../shared/cpf.js';
 
@@ -68,7 +69,7 @@ export const idempotencyHeaderSchema = z.object({
 });
 
 export const simulateBodySchema = z.object({
-  outcome: z.enum(['SUCCESS', 'REFUSED', 'EXPIRED', 'CANCEL']).describe('Resultado a simular na gateway falsa'),
+  outcome: z.enum(SIMULATED_OUTCOMES).describe('Resultado a simular na gateway falsa'),
 });
 
 export const loginBodySchema = z.object({
@@ -196,7 +197,7 @@ export const adminOrderDetailSchema = orderSchema.omit({ payment: true }).extend
     z.object({
       id: z.uuid(),
       paymentId: z.uuid().nullable(),
-      source: z.string().describe('webhook, sync, system ou mock'),
+      source: z.string().describe('webhook, sync, system ou simulation'),
       providerStatus: z.string().nullable(),
       outcome: z.string().describe('applied, ignored ou rejected'),
       note: z.string().nullable(),

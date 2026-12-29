@@ -34,33 +34,3 @@ export function isFinal(status: PaymentStatus): boolean {
 export function isActive(status: PaymentStatus): boolean {
   return status === 'INITIATED' || status === 'PENDING';
 }
-
-/**
- * Traduz o trade_status da Pagsmile para o nosso estado. Devolve null para
- * estados que não mudam o pagamento do nosso ponto de vista (ex.: disputas em
- * andamento), que são apenas registrados no histórico.
- */
-export function mapProviderStatus(providerStatus: string): PaymentStatus | null {
-  switch (providerStatus.toUpperCase()) {
-    case 'SUCCESS':
-      return 'SUCCEEDED';
-    case 'INITIAL':
-    case 'PROCESSING':
-    case 'RISK_CONTROLLING':
-      return 'PENDING';
-    case 'CANCEL':
-    case 'CANCELED':
-    case 'CANCELLED':
-      return 'CANCELED';
-    case 'EXPIRED':
-      return 'EXPIRED';
-    case 'REFUSED':
-    case 'FAILED':
-      return 'FAILED';
-    case 'REFUNDED':
-    case 'CHARGEBACK':
-      return 'REFUNDED';
-    default:
-      return null;
-  }
-}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadEnv } from '../src/config/env.js';
-import { signPagsmileBody, verifyPagsmileSignature } from '../src/modules/payments/gateway/pagsmile-webhook.js';
-import { canTransition, isFinal, mapProviderStatus } from '../src/modules/payments/state-machine.js';
+import { mapPagsmileStatus, signPagsmileBody, verifyPagsmileSignature } from '../src/modules/payments/gateway/pagsmile-webhook.js';
+import { canTransition, isFinal } from '../src/modules/payments/state-machine.js';
 import { isValidCpf, maskCpf } from '../src/shared/cpf.js';
 import { centsToDecimalString, decimalStringToCents } from '../src/shared/money.js';
 
@@ -70,14 +70,14 @@ describe('máquina de estados do pagamento', () => {
   });
 
   it('traduz os status da Pagsmile', () => {
-    expect(mapProviderStatus('SUCCESS')).toBe('SUCCEEDED');
-    expect(mapProviderStatus('PROCESSING')).toBe('PENDING');
-    expect(mapProviderStatus('CANCEL')).toBe('CANCELED');
-    expect(mapProviderStatus('EXPIRED')).toBe('EXPIRED');
-    expect(mapProviderStatus('REFUSED')).toBe('FAILED');
-    expect(mapProviderStatus('REFUNDED')).toBe('REFUNDED');
-    expect(mapProviderStatus('DISPUTE')).toBeNull();
-    expect(mapProviderStatus('QUALQUER_COISA')).toBeNull();
+    expect(mapPagsmileStatus('SUCCESS')).toBe('SUCCEEDED');
+    expect(mapPagsmileStatus('PROCESSING')).toBe('PENDING');
+    expect(mapPagsmileStatus('CANCEL')).toBe('CANCELED');
+    expect(mapPagsmileStatus('EXPIRED')).toBe('EXPIRED');
+    expect(mapPagsmileStatus('REFUSED')).toBe('FAILED');
+    expect(mapPagsmileStatus('REFUNDED')).toBe('REFUNDED');
+    expect(mapPagsmileStatus('DISPUTE')).toBeNull();
+    expect(mapPagsmileStatus('QUALQUER_COISA')).toBeNull();
   });
 });
 

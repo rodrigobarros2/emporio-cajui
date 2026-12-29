@@ -362,7 +362,7 @@ describe('webhook da gateway', () => {
 describe('reconciliação pela consulta à gateway', () => {
   it('sync aprova o pagamento quando a gateway confirma', async () => {
     const { order, payment, row } = await orderWithPendingPayment();
-    ctx.gateway.simulate(row.outTradeNo, 'SUCCESS');
+    ctx.gateway.setStatus(row.outTradeNo, 'SUCCESS');
 
     const response = await ctx.app.inject({ method: 'POST', url: `/api/payments/${payment.id}/sync` });
     expect(response.statusCode).toBe(200);
@@ -421,7 +421,7 @@ describe('cancelamento', () => {
 
   it('se a gateway já recebeu o dinheiro, o cancelamento vira pedido pago', async () => {
     const { order, row } = await orderWithPendingPayment();
-    ctx.gateway.simulate(row.outTradeNo, 'SUCCESS'); // pago, mas o webhook ainda não chegou
+    ctx.gateway.setStatus(row.outTradeNo, 'SUCCESS'); // pago, mas o webhook ainda não chegou
 
     const response = await ctx.app.inject({ method: 'POST', url: `/api/orders/${order.id}/cancel` });
     expect(response.statusCode).toBe(409);

@@ -26,7 +26,7 @@ describe('reconciliação automática', () => {
 
   it('confirma o pagamento de quem pagou e fechou a página, sem webhook', async () => {
     const { orderId, payment } = await pendingPayment();
-    ctx.gateway.simulate(payment.outTradeNo, 'SUCCESS');
+    ctx.gateway.setStatus(payment.outTradeNo, 'SUCCESS');
 
     expect(await ctx.payments.reconcile()).toEqual({ checked: 1, failed: 0 });
     expect(await orderStatus(orderId)).toBe('PAID');
@@ -46,7 +46,7 @@ describe('reconciliação automática', () => {
   it('descobre pagamento feito depois do cancelamento e marca para revisão', async () => {
     const { orderId, payment } = await pendingPayment();
     await ctx.app.inject({ method: 'POST', url: `/api/orders/${orderId}/cancel` });
-    ctx.gateway.simulate(payment.outTradeNo, 'SUCCESS');
+    ctx.gateway.setStatus(payment.outTradeNo, 'SUCCESS');
     await ctx.db.update(payments).set({ lastSyncedAt: minutesAgo(2) }).where(eq(payments.id, payment.id));
 
     await ctx.payments.reconcile();
@@ -64,11 +64,11 @@ describe('reconciliação automática', () => {
   it('falha da gateway em uma cobrança não impede as outras', async () => {
     const broken = await pendingPayment();
     const paid = await pendingPayment();
-    ctx.gateway.simulate(paid.payment.outTradeNo, 'SUCCESS');
+    ctx.gateway.setStatus(paid.payment.outTradeNo, 'SUCCESS');
     const original = ctx.gateway.getCharge.bind(ctx.gateway);
-    vi.spyOn(ctx.gateway, 'getCharge').mockImplementation(async (outTradeNo) => {
-      if (outTradeNo === broken.payment.outTradeNo) throw new Error('fora do ar');
-      return original(outTradeNo);
+    vi.spyOn(ctx.gateway, 'getCharge').mockImplementation(async (ref) => {
+      if (ref.outTradeNo === broken.payment.outTradeNo) throw new Error('fora do ar');
+      return original(ref);
     });
 
     expect(await ctx.payments.reconcile()).toEqual({ checked: 2, failed: 1 });

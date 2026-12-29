@@ -1,7 +1,9 @@
+import type { PaymentStatus } from '../../../db/schema.js';
+
 /**
  * Porta de saída para a gateway de pagamento. O restante da aplicação depende
  * só desta interface; trocar de provedor (ou usar o mock) não toca nas regras
- * de negócio.
+ * de negócio. Cada gateway traduz os próprios status para os nossos.
  */
 export interface CreatePixChargeInput {
   /** Identificador único gerado por nós (out_trade_no). */
@@ -24,6 +26,8 @@ export interface CreatePixChargeInput {
 
 export interface PixCharge {
   providerTradeNo: string;
+  /** Status já traduzido; null = desconhecido. */
+  status: PaymentStatus | null;
   /** Status bruto devolvido pela gateway (ex.: PROCESSING). */
   providerStatus: string;
   /** Código "copia e cola" do PIX. */
@@ -33,17 +37,33 @@ export interface PixCharge {
   payUrl: string | null;
 }
 
+/** Como localizar uma cobrança: há gateways que consultam pelo nosso id e outras pelo delas. */
+export interface ChargeRef {
+  outTradeNo: string;
+  providerTradeNo: string | null;
+}
+
 export interface ChargeSnapshot {
   providerTradeNo: string | null;
+  /** Status já traduzido; null = sem efeito sobre o pagamento. */
+  status: PaymentStatus | null;
   providerStatus: string;
   /** Valor da cobrança na gateway, em centavos, quando informado. */
   amountCents: number | null;
   raw: unknown;
 }
 
+export const SIMULATED_OUTCOMES = ['SUCCESS', 'REFUSED', 'EXPIRED', 'CANCEL'] as const;
+export type SimulatedOutcome = (typeof SIMULATED_OUTCOMES)[number];
+
 export interface PaymentGateway {
   readonly name: 'pagsmile' | 'mock';
   createPixCharge(input: CreatePixChargeInput): Promise<PixCharge>;
   /** Consulta o estado atual da cobrança direto na gateway. */
-  getCharge(outTradeNo: string): Promise<ChargeSnapshot>;
+  getCharge(ref: ChargeRef): Promise<ChargeSnapshot>;
+  /**
+   * Produz um resultado para uma cobrança de teste. Só o mock
+   * implementa; sem ele, a rota de simulação nem é registrada.
+   */
+  simulate?(ref: ChargeRef, outcome: SimulatedOutcome): Promise<ChargeSnapshot>;
 }

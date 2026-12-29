@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { GatewayError } from '../../../shared/errors.js';
-import { toAuditPayload } from './pagsmile-webhook.js';
 import { centsToDecimalString, decimalStringToCents } from '../../../shared/money.js';
-import type { ChargeSnapshot, CreatePixChargeInput, PaymentGateway, PixCharge } from './types.js';
+import { requestJson } from './http.js';
+import { mapPagsmileStatus, toAuditPayload } from './pagsmile-webhook.js';
+import type { ChargeRef, ChargeSnapshot, CreatePixChargeInput, PaymentGateway, PixCharge } from './types.js';
 
 export interface PagsmileConfig {
   baseUrl: string;
@@ -116,6 +117,7 @@ export class PagsmileGateway implements PaymentGateway {
     payUrl.searchParams.set('return_url', input.returnUrl);
     return {
       providerTradeNo: data.trade_no,
+      status: 'PENDING',
       providerStatus: 'INITIAL',
       pixCode: null,
       pixQrImage: null,
@@ -144,16 +146,18 @@ export class PagsmileGateway implements PaymentGateway {
     };
 
     const data = await this.post('/trade/pay', body, payResponseSchema);
+    const tradeStatus = data.trade_status ?? 'PROCESSING';
     return {
       providerTradeNo: data.trade_no,
-      providerStatus: data.trade_status ?? 'PROCESSING',
+      status: mapPagsmileStatus(tradeStatus),
+      providerStatus: tradeStatus,
       pixCode: data.qr_code ?? null,
       pixQrImage: data.qr_code_img ?? data.qr_code_url ?? null,
       payUrl: data.pay_url ?? data.web_url ?? null,
     };
   }
 
-  async getCharge(outTradeNo: string): Promise<ChargeSnapshot> {
+  async getCharge({ outTradeNo }: ChargeRef): Promise<ChargeSnapshot> {
     const body = {
       app_id: this.config.appId,
       timestamp: formatPagsmileTimestamp(this.now()),
@@ -162,6 +166,7 @@ export class PagsmileGateway implements PaymentGateway {
     const data = await this.post('/trade/query', body, queryResponseSchema);
     return {
       providerTradeNo: data.trade_no ?? null,
+      status: mapPagsmileStatus(data.trade_status),
       providerStatus: data.trade_status,
       amountCents: data.order_amount == null ? null : decimalStringToCents(data.order_amount),
       raw: toAuditPayload(data),
@@ -169,38 +174,20 @@ export class PagsmileGateway implements PaymentGateway {
   }
 
   private async post<T extends z.ZodType>(path: string, body: unknown, schema: T): Promise<z.infer<T>> {
-    let response: Response;
-    try {
-      response = await this.fetchImpl(new URL(path, this.config.baseUrl), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json; charset=UTF-8',
-          Authorization: this.authorization,
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.config.timeoutMs),
-      });
-    } catch (cause) {
-      const timedOut = cause instanceof Error && cause.name === 'TimeoutError';
-      throw new GatewayError(
-        timedOut ? 'A gateway de pagamento demorou demais para responder.' : 'Não foi possível contatar a gateway de pagamento.',
-        timedOut ? 'timeout' : 'network',
-        { cause },
-      );
-    }
-
-    let json: unknown;
-    try {
-      json = await response.json();
-    } catch (cause) {
-      throw new GatewayError(`Resposta inesperada da gateway (HTTP ${response.status}).`, 'invalid-body', { cause });
-    }
+    const { status, json } = await requestJson({
+      url: new URL(path, this.config.baseUrl),
+      method: 'POST',
+      authorization: this.authorization,
+      body,
+      timeoutMs: this.config.timeoutMs,
+      fetch: this.fetchImpl,
+    });
 
     // A Pagsmile devolve erros de negócio com `code` diferente de 10000 e um
     // `sub_code` legível (ex.: duplicate-out_trade_no), às vezes com HTTP 200.
     const base = baseResponseSchema.safeParse(json);
     if (!base.success) {
-      throw new GatewayError(`Resposta inesperada da gateway (HTTP ${response.status}).`, 'invalid-body');
+      throw new GatewayError(`Resposta inesperada da gateway (HTTP ${status}).`, 'invalid-body');
     }
     if (base.data.code !== SUCCESS_CODE) {
       const reason = base.data.sub_msg ?? base.data.msg ?? 'erro desconhecido';

@@ -80,6 +80,7 @@ describe('PagsmileGateway', () => {
     });
     expect(charge).toEqual({
       providerTradeNo: '2026122800001',
+      status: 'PENDING',
       providerStatus: 'PROCESSING',
       pixCode: '00020126...',
       pixQrImage: 'data:image/png;base64,AAAA',
@@ -124,7 +125,7 @@ describe('PagsmileGateway', () => {
       json({ code: '10000', msg: 'Success', trade_no: 'T1', out_trade_no: 'abc123', trade_status: 'SUCCESS', order_amount: '42.70' }),
     );
 
-    const snapshot = await gateway.getCharge('abc123');
+    const snapshot = await gateway.getCharge({ outTradeNo: 'abc123', providerTradeNo: null });
 
     expect(calls[0]!.url.pathname).toBe('/trade/query');
     expect(calls[0]!.body).toMatchObject({ app_id: 'app123', out_trade_no: 'abc123' });
@@ -155,7 +156,7 @@ describe('PagsmileGateway', () => {
 
   it('trata resposta que não é JSON como erro da gateway', async () => {
     const { gateway } = createGateway(() => new Response('<html>502</html>', { status: 502 }));
-    await expect(gateway.getCharge('abc123')).rejects.toMatchObject({ providerCode: 'invalid-body' });
+    await expect(gateway.getCharge({ outTradeNo: 'abc123', providerTradeNo: null })).rejects.toMatchObject({ providerCode: 'invalid-body' });
   });
 
   it('recusa resposta de sucesso sem os campos esperados', async () => {

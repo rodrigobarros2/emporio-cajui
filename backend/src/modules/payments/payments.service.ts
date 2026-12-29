@@ -15,9 +15,9 @@ import {
 import { isUniqueViolation } from '../../shared/db-errors.js';
 import { AppError, GatewayError, conflict, notFound } from '../../shared/errors.js';
 import { decimalStringToCents } from '../../shared/money.js';
-import { toAuditPayload, type PagsmileNotification } from './gateway/pagsmile-webhook.js';
-import type { PaymentGateway } from './gateway/types.js';
-import { canTransition, isActive, mapProviderStatus } from './state-machine.js';
+import { mapPagsmileStatus, toAuditPayload, type PagsmileNotification } from './gateway/pagsmile-webhook.js';
+import type { ChargeSnapshot, PaymentGateway, SimulatedOutcome } from './gateway/types.js';
+import { canTransition, isActive } from './state-machine.js';
 
 export interface PaymentsServiceDeps {
   db: Db;
@@ -32,7 +32,7 @@ export interface PaymentsServiceDeps {
   now?: () => Date;
 }
 
-type EventSource = 'webhook' | 'sync' | 'system' | 'mock';
+type EventSource = 'webhook' | 'sync' | 'system' | 'simulation';
 type EventOutcome = 'applied' | 'ignored' | 'rejected';
 
 interface StatusChange {
@@ -165,7 +165,7 @@ export class PaymentsService {
 
       await this.changeStatus({
         paymentId,
-        target: mapProviderStatus(charge.providerStatus) ?? 'PENDING',
+        target: charge.status ?? 'PENDING',
         source: 'system',
         dedupeKey: `system:${paymentId}:created`,
         providerStatus: charge.providerStatus,
@@ -198,6 +198,8 @@ export class PaymentsService {
    */
   async syncPayment(paymentId: string, options: { force?: boolean } = {}): Promise<Payment> {
     const payment = await this.getPayment(paymentId);
+    // Cobrança criada por outra gateway (o provedor foi trocado): esta não a conhece.
+    if (payment.provider !== this.gateway.name) return payment;
     // Pagamento cancelado localmente ainda é consultado: se o cliente pagou
     // depois do cancelamento, precisamos ficar sabendo.
     const worthChecking = isActive(payment.status) || payment.status === 'CANCELED';
@@ -215,28 +217,44 @@ export class PaymentsService {
       .returning({ id: payments.id });
     if (claimed.length === 0) return payment;
 
-    const snapshot = await this.gateway.getCharge(payment.outTradeNo);
+    return this.applySnapshot(payment, await this.gateway.getCharge(payment), 'sync');
+  }
 
-    const target = mapProviderStatus(snapshot.providerStatus);
-    // PENDING nunca vem de uma consulta: quem chega aqui já está PENDING ou encerrado.
-    if (target === null || target === 'PENDING' || target === payment.status) return this.getPayment(paymentId);
+  /**
+   * Pede à gateway de testes um resultado para a cobrança e aplica a resposta
+   * dela, com as mesmas conferências de uma consulta comum.
+   */
+  async simulatePayment(paymentId: string, outcome: SimulatedOutcome): Promise<Payment> {
+    const payment = await this.getPayment(paymentId);
+    if (!this.gateway.simulate || payment.provider !== this.gateway.name) {
+      throw conflict('SIMULATION_UNAVAILABLE', 'Este pagamento foi criado em outra gateway e não pode ser simulado agora.');
+    }
+    if (payment.status !== 'PENDING') return payment;
+    return this.applySnapshot(payment, await this.gateway.simulate(payment, outcome), 'simulation');
+  }
 
-    const dedupeKey = `sync:${paymentId}:${snapshot.providerStatus}`;
+  /** Leva para o nosso lado o que a gateway respondeu sobre uma cobrança. */
+  private async applySnapshot(payment: Payment, snapshot: ChargeSnapshot, source: 'sync' | 'simulation'): Promise<Payment> {
+    const target = snapshot.status;
+    // PENDING não traz novidade: quem chega aqui já está PENDING ou encerrado.
+    if (target === null || target === 'PENDING' || target === payment.status) return this.getPayment(payment.id);
+
+    const dedupeKey = `${source}:${payment.id}:${snapshot.providerStatus}`;
     if (snapshot.amountCents !== null && snapshot.amountCents !== payment.amountCents) {
-      await this.rejectEvent(payment.id, 'sync', dedupeKey, snapshot.providerStatus, snapshot.raw, 'valor divergente do pedido');
-      return this.getPayment(paymentId);
+      await this.rejectEvent(payment.id, source, dedupeKey, snapshot.providerStatus, snapshot.raw, 'valor divergente do pedido');
+      return this.getPayment(payment.id);
     }
 
     await this.changeStatus({
-      paymentId,
+      paymentId: payment.id,
       target,
-      source: this.gateway.name === 'mock' ? 'mock' : 'sync',
+      source,
       dedupeKey,
       providerStatus: snapshot.providerStatus,
       payload: snapshot.raw,
       patch: target === 'FAILED' ? { failureReason: 'Pagamento recusado pela gateway.' } : undefined,
     });
-    return this.getPayment(paymentId);
+    return this.getPayment(payment.id);
   }
 
   /**
@@ -319,7 +337,7 @@ export class PaymentsService {
       return reject('trade_no não corresponde à cobrança registrada');
     }
 
-    const target = mapProviderStatus(notification.trade_status);
+    const target = mapPagsmileStatus(notification.trade_status);
     if (target === 'SUCCEEDED' && !isRefundEvent) {
       // Sem valor, ou com valor diferente do pedido, não aprovamos.
       const amountCents = notification.amount === undefined ? null : decimalStringToCents(notification.amount);

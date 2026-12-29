@@ -151,7 +151,7 @@ export const paymentEvents = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     paymentId: uuid('payment_id').references(() => payments.id, { onDelete: 'cascade' }),
-    /** webhook | sync | system | mock */
+    /** webhook | sync | system | simulation */
     source: text('source').notNull(),
     /** Chave de deduplicação: o mesmo evento entregue duas vezes é processado uma vez só. */
     dedupeKey: text('dedupe_key').notNull(),
