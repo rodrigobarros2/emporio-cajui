@@ -85,6 +85,18 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [lines]);
 
+  // O navegador avisa quando OUTRA aba muda o carrinho. Sem isso, esta aba gravaria
+  // a própria cópia por cima e traria de volta itens já comprados na outra.
+  // Não há eco entre abas: gravar o mesmo valor não gera um novo aviso.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      // key é null quando o armazenamento inteiro é limpo.
+      if (event.key === STORAGE_KEY || event.key === null) setLines(readStoredCart());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   const add = useCallback((product: Product) => {
     setLines((current) => {
       const existing = current.find((line) => line.product.id === product.id);

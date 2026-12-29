@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { apiError, cajuina, mockApi, renderApp } from '../test/app';
@@ -21,6 +21,25 @@ describe('vitrine', () => {
     await user.click(within(cart).getByRole('button', { name: 'Finalizar compra' }));
     expect(await screen.findByRole('heading', { name: 'Finalizar compra' })).toBeInTheDocument();
     expect(screen.getByRole('main')).toHaveFocus();
+  });
+
+  it('acompanha o carrinho alterado em outra aba, sem trazer de volta o que já foi comprado', async () => {
+    const user = userEvent.setup();
+    const rapadura = { ...cajuina, id: '44444444-4444-4444-8444-444444444444', name: 'Rapadura' };
+    mockApi({ 'GET /api/products': { body: { ...page, data: [cajuina, rapadura] } } });
+    renderApp('/', [{ product: cajuina, quantity: 2 }]);
+    expect(screen.getByRole('button', { name: 'Carrinho, 2 itens' })).toBeInTheDocument();
+
+    // A outra aba finalizou a compra e esvaziou o carrinho.
+    act(() => {
+      localStorage.setItem('cajui:carrinho', '[]');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'cajui:carrinho', newValue: '[]' }));
+    });
+    expect(screen.getByRole('button', { name: 'Carrinho, vazio' })).toBeInTheDocument();
+
+    await user.click(await screen.findByRole('button', { name: 'Adicionar Rapadura ao carrinho' }));
+    const saved = JSON.parse(localStorage.getItem('cajui:carrinho')!);
+    expect(saved).toEqual([{ product: rapadura, quantity: 1 }]);
   });
 
   it('quando a API falha, explica e permite tentar de novo', async () => {
