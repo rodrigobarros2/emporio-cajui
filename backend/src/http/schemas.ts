@@ -53,7 +53,7 @@ export const createOrderBodySchema = z.object({
     .array(
       z.object({
         productId: z.uuid({ error: 'productId inválido' }),
-        quantity: z.number().int().min(1).max(20),
+        quantity: z.number().int().min(1).max(20, 'A quantidade máxima por produto é 20'),
       }),
     )
     .min(1, 'O pedido precisa de ao menos um item')

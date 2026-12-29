@@ -608,3 +608,13 @@ describe('infra', () => {
     expect(malformed.json().error.code).toBeTruthy();
   });
 });
+
+it('explica em português o limite de quantidade', async () => {
+  const [product] = await listProducts(ctx.app);
+  const response = await ctx.app.inject({
+    method: 'POST',
+    url: '/api/orders',
+    payload: { customer: validCustomer, items: [{ productId: product!.id, quantity: 21 }] },
+  });
+  expect(response.json().error.details[0].message).toBe('A quantidade máxima por produto é 20');
+});
