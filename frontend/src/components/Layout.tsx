@@ -44,16 +44,16 @@ export function Layout() {
               type="button"
               onClick={() => setCartOpen(true)}
               className="relative inline-flex min-h-11 items-center gap-2 rounded-full bg-white px-4 font-semibold text-carnauba hover:bg-cajuina-claro"
-              aria-label={count === 0 ? 'Carrinho, vazio' : `Carrinho, ${count} ${count === 1 ? 'item' : 'itens'}`}
             >
               <span aria-hidden>🛒</span>
-              <span className="hidden sm:inline">Carrinho</span>
+              {/* O nome lido por leitores de tela é o próprio texto do botão: "Carrinho 2 itens". */}
+              <span className="sr-only sm:not-sr-only">Carrinho</span>{' '}
               <span
-                aria-hidden
                 className={`grid min-w-6 place-items-center rounded-full px-1.5 text-sm ${count > 0 ? 'bg-cajuina text-tinta' : 'bg-folha text-sombra'}`}
               >
                 {count}
-              </span>
+              </span>{' '}
+              <span className="sr-only">{count === 1 ? 'item' : 'itens'}</span>
             </button>
           </nav>
         </div>

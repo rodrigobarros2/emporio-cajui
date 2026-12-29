@@ -14,7 +14,7 @@ describe('vitrine', () => {
     const add = await screen.findByRole('button', { name: `Adicionar ${cajuina.name} ao carrinho` });
     await user.click(add);
     await user.click(add);
-    await user.click(screen.getByRole('button', { name: 'Carrinho, 2 itens' }));
+    await user.click(screen.getByRole('button', { name: 'Carrinho 2 itens' }));
     const cart = screen.getByRole('dialog', { name: 'Seu carrinho' });
     expect(within(cart).getAllByText(/R\$\s29,80/).length).toBeGreaterThan(0);
 
@@ -28,14 +28,14 @@ describe('vitrine', () => {
     const rapadura = { ...cajuina, id: '44444444-4444-4444-8444-444444444444', name: 'Rapadura' };
     mockApi({ 'GET /api/products': { body: { ...page, data: [cajuina, rapadura] } } });
     renderApp('/', [{ product: cajuina, quantity: 2 }]);
-    expect(screen.getByRole('button', { name: 'Carrinho, 2 itens' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Carrinho 2 itens' })).toBeInTheDocument();
 
     // A outra aba finalizou a compra e esvaziou o carrinho.
     act(() => {
       localStorage.setItem('cajui:carrinho', '[]');
       window.dispatchEvent(new StorageEvent('storage', { key: 'cajui:carrinho', newValue: '[]' }));
     });
-    expect(screen.getByRole('button', { name: 'Carrinho, vazio' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Carrinho 0 itens' })).toBeInTheDocument();
 
     await user.click(await screen.findByRole('button', { name: 'Adicionar Rapadura ao carrinho' }));
     const saved = JSON.parse(localStorage.getItem('cajui:carrinho')!);
