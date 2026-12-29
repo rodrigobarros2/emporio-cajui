@@ -19,7 +19,7 @@ Secrets Manager: senha do banco, senha do painel e token da gateway
 
 ## Custo estimado
 
-Região `us-east-1`, preços de tabela de dezembro de 2026, 730 horas por mês, sem impostos nem créditos.
+Regiões `us-east-1` e `us-east-2`, preços de tabela de dezembro de 2026, 730 horas por mês, sem impostos nem créditos.
 
 | Item | US$/mês |
 | --- | --- |
@@ -31,13 +31,13 @@ Região `us-east-1`, preços de tabela de dezembro de 2026, 730 horas por mês, 
 | Secrets Manager (3 segredos) | 1,20 |
 | **Total** | **≈ 35** |
 
-A cobrança é por hora de uso, cerca de US$ 1,16 por dia, e para quando a stack é apagada.
+A cobrança é por hora de uso, cerca de US$ 1,16 por dia, e para quando a stack é apagada. Uma conta nova no [plano gratuito](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier.html) recebe US$ 100 em créditos e não é cobrada: o crédito cobre perto de 3 meses.
 
 ## Publicar
 
-1. Entre no [console da AWS](https://console.aws.amazon.com/) e escolha a região **N. Virginia (us-east-1)**.
+1. Entre no [console da AWS](https://console.aws.amazon.com/) e confira no canto superior direito se está na conta certa. Use a região **N. Virginia (us-east-1)**; contas do modelo novo, com projetos, já vêm com a região definida (para o Brasil, **Ohio, us-east-2**), que também serve.
 2. Baixe o [`stack.yml`](https://raw.githubusercontent.com/rodrigobarros2/emporio-cajui/main/deploy/aws/stack.yml) (botão direito, "Salvar link como").
-3. Abra [CloudFormation > Create stack](https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/create), escolha **Upload a template file** e envie o arquivo.
+3. Na busca do console, abra **CloudFormation** e clique em **Create stack**. Escolha **Upload a template file** e envie o arquivo.
 4. Em **Stack name**, use `emporio-cajui`. Em **GatewayToken**, cole o valor de `JUNTOSEFAZ_TOKEN` do seu `backend/.env`. O campo não mostra o que foi digitado.
 5. Avance, marque **I acknowledge that AWS CloudFormation might create IAM resources** e confirme.
 6. Espere `CREATE_COMPLETE`. A stack só chega nesse estado depois que a loja responde em HTTPS. O banco e o build são as partes demoradas.
