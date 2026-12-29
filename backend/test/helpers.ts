@@ -6,6 +6,7 @@ import { buildApp } from '../src/app.js';
 import { loadEnv, type Env } from '../src/config/env.js';
 import type { Db } from '../src/db/client.js';
 import * as schema from '../src/db/schema.js';
+import { MIGRATIONS_FOLDER } from '../src/db/migrate.js';
 import { seed } from '../src/db/seed.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 import { MockGateway } from '../src/modules/payments/gateway/mock.js';
@@ -50,7 +51,7 @@ export interface TestContext {
 export async function createTestContext(): Promise<TestContext> {
   const client = new PGlite();
   const db = drizzle(client, { schema }) as unknown as Db;
-  await migrate(drizzle(client), { migrationsFolder: new URL('../drizzle', import.meta.url).pathname });
+  await migrate(drizzle(client), { migrationsFolder: MIGRATIONS_FOLDER });
   await seed(db);
 
   const env = loadEnv({
