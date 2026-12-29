@@ -24,6 +24,8 @@ services:
       # Gerada pelo Render; dá para ver em Environment.
       - key: ADMIN_PASSWORD
         generateValue: true
+      - key: NODE_ENV
+        value: production
       - key: PAYMENT_PROVIDER
         value: juntosefaz
       - key: FRONTEND_URL
