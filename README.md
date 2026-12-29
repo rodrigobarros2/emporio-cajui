@@ -2,7 +2,7 @@
 
 Loja virtual de produtos regionais do Piauí com checkout por **PIX**, feita como desafio técnico para a vaga de Desenvolvedor Fullstack Pleno.
 
-A pessoa escolhe produtos, informa seus dados, recebe um código PIX e acompanha o estado do pagamento em tempo real. O projeto tem frontend e backend próprios e integra a gateway **Pagsmile** em ambiente **sandbox**.
+A pessoa escolhe produtos, informa seus dados, recebe um código PIX e acompanha o estado do pagamento em tempo real. O projeto tem frontend e backend próprios e integra duas gateways em ambiente de testes, **Pagsmile** e **Juntos Se Faz**, escolhidas por uma variável de ambiente.
 
 > Loja de demonstração: nenhum produto é enviado e os pagamentos rodam em ambiente de teste.
 
@@ -63,7 +63,7 @@ emporio-cajui/
 │   │   │       ├── state-machine.ts   transições permitidas do pagamento
 │   │   │       ├── payments.service.ts regras de pagamento, webhook e reconciliação
 │   │   │       ├── reconciler.ts      agendamento da reconciliação automática
-│   │   │       └── gateway/           interface + Pagsmile + mock
+│   │   │       └── gateway/           interface + Pagsmile + Juntos Se Faz + mock
 │   │   ├── shared/               erros, CPF, dinheiro, logs e contexto da requisição
 │   │   ├── app.ts                montagem do Express (middlewares, erros, Swagger)
 │   │   └── server.ts             ponto de entrada
@@ -80,7 +80,7 @@ Separação de responsabilidades no backend:
 
 - **Rotas (`http/`)** só traduzem HTTP: validam a entrada, chamam um serviço e convertem a resposta. Não têm regra de negócio.
 - **Serviços (`modules/`)** concentram as regras. Recebem as dependências pelo construtor (banco, gateway, logger), o que permite testar com um banco em memória e uma gateway falsa.
-- **Gateway** é uma interface (`PaymentGateway`). A aplicação não conhece a Pagsmile fora de `gateway/pagsmile.ts` e `gateway/pagsmile-webhook.ts`; cada gateway traduz os próprios status para os nossos, e trocar de provedor não mexe na máquina de estados. O formato do webhook ainda é o da Pagsmile.
+- **Gateway** é uma interface (`PaymentGateway`). Cada provedor fica em um arquivo (`gateway/pagsmile.ts`, `gateway/juntosefaz.ts`); cada gateway traduz os próprios status para os nossos, e trocar de provedor não mexe na máquina de estados. O formato do webhook ainda é o da Pagsmile.
 - **Frontend** nunca fala com a gateway nem conhece credenciais. Ele só conversa com a nossa API.
 
 ### Modelo de dados
@@ -169,13 +169,15 @@ Os arquivos `.env` não vão para o Git; `backend/.env.example` e `frontend/.env
 | `JWT_SECRET` | sim | | Segredo que assina os tokens do painel (32+ caracteres). |
 | `ADMIN_EMAIL` | não | | E-mail do administrador criado pelo seed. |
 | `ADMIN_PASSWORD` | não | | Senha do administrador (10+ caracteres). |
-| `PAYMENT_PROVIDER` | não | `pagsmile` | `pagsmile` (sandbox real) ou `mock`. |
+| `PAYMENT_PROVIDER` | não | `pagsmile` | `pagsmile` (sandbox), `juntosefaz` (staging) ou `mock`. |
 | `PAGSMILE_BASE_URL` | não | `https://gateway-test.pagsmile.com` | Endereço do sandbox. |
 | `PAGSMILE_APP_ID` | com `pagsmile` | | App ID do sandbox. |
 | `PAGSMILE_SECURITY_KEY` | com `pagsmile` | | Chave de segurança do sandbox. |
 | `PAGSMILE_WEBHOOK_SECRET` | não | usa a `SECURITY_KEY` | Segredo do HMAC dos webhooks. |
 | `PAGSMILE_INTEGRATION` | não | `pix` | `pix` (API direta, QR na tela da loja) ou `checkout` (página de pagamento da Pagsmile). |
-| `PAGSMILE_TIMEOUT_MS` | não | `10000` | Tempo máximo de espera por resposta da gateway. |
+| `JUNTOSEFAZ_TOKEN` | com `juntosefaz` | | Token de staging da Juntos Se Faz. |
+| `JUNTOSEFAZ_BASE_URL` | não | `https://www.juntosefaz.com.br/gateway/api/v1` | Endereço da API de staging. |
+| `GATEWAY_TIMEOUT_MS` | não | `10000` | Tempo máximo de espera por resposta da gateway. |
 | `WEBHOOK_TOLERANCE_SECONDS` | não | `300` | Janela aceita para o timestamp do webhook. |
 | `RECONCILE_INTERVAL_SECONDS` | não | `60` | Intervalo da reconciliação automática. `0` desliga. |
 | `LOG_LEVEL` | não | `info` | Nível dos logs. |
@@ -190,7 +192,15 @@ A API valida essas variáveis ao subir. Se faltar algo, ela para com uma mensage
 
 ## Gateway e fluxo de pagamento
 
-**Gateway escolhida: Pagsmile, ambiente sandbox** (`https://gateway-test.pagsmile.com`), método **PIX**, pela API direta de Payin. Escolhi o PIX com QR code exibido na própria loja porque a pessoa não sai do site e porque nenhum dado de cartão passa pela aplicação.
+| `PAYMENT_PROVIDER` | O que é | O PIX pode ser pago? | Como o pagamento é confirmado |
+| --- | --- | --- | --- |
+| `pagsmile` | Sandbox da Pagsmile | Sim, no ambiente de testes deles | Webhook assinado e consulta à gateway |
+| `juntosefaz` | Staging da Juntos Se Faz | Não: a API deles é simulada e não guarda estado | Resposta da API deles a uma aprovação ou recusa [pedida pela tela](#juntos-se-faz-o-que-é-real-e-o-que-é-simulado) |
+| `mock` | Gateway falsa em memória, sem rede | Não | [Simulação local](#o-que-é-mock-e-por-quê) |
+
+### Pagsmile
+
+**Ambiente sandbox** (`https://gateway-test.pagsmile.com`), método **PIX**, pela API direta de Payin. Escolhi o PIX com QR code exibido na própria loja porque a pessoa não sai do site e porque nenhum dado de cartão passa pela aplicação.
 
 Endpoints da Pagsmile usados, conforme a [documentação oficial](https://docs.pagsmile.com/):
 
@@ -251,6 +261,18 @@ Navegador                API                                   Pagsmile
 - **Idempotência.** Cada evento tem uma chave única (`payment_events.dedupe_key`); a mesma notificação entregue várias vezes é aplicada uma vez só. `POST /api/orders` aceita `Idempotency-Key` e recusa a mesma chave com dados diferentes (`422`). `POST /api/orders/:id/payments` devolve a cobrança em aberto em vez de criar outra.
 - **Concorrência.** Toda mudança de status acontece em uma transação que trava pedido e pagamento (`SELECT ... FOR UPDATE`), sempre na mesma ordem. O índice único parcial impede duas cobranças abertas para o mesmo pedido mesmo com requisições simultâneas.
 
+### Juntos Se Faz: o que é real e o que é simulado
+
+A [documentação do staging](https://www.juntosefaz.com.br/gateway/docs) informa que as operações são simuladas e sem persistência: consultar um pagamento devolve sempre `pending`, o código PIX não pode ser pago e a entrega de webhooks não é descrita.
+
+| Etapa | Endpoint | O que acontece |
+| --- | --- | --- |
+| Criar cobrança | `POST /payments` | Chamada real. O id e o `pix_code` exibidos vêm da gateway. |
+| Consultar | `GET /payments/:id` | Chamada real, mas sempre `pending`. A reconciliação roda e nunca aprova nada. |
+| Obter um resultado | `POST /payments/:id/approve`, `/decline` ou `/expire` | **Simulação.** O painel "Modo demonstração" pede o resultado, o **backend** chama a gateway e aplica o que ela responder. |
+
+Escolhi esse caminho porque é o único que a API oferece para sair de `pending`. A resposta passa pelas mesmas travas de uma confirmação comum: id conferido, máquina de estados e histórico de eventos. Se a gateway falhar, o pedido continua aguardando. Como a documentação pede só dados fictícios, nome, CPF, e-mail e telefone **não** são enviados a ela.
+
 ### Como rastrear um pagamento
 
 - **Pelo painel:** o detalhe do pedido mostra cada tentativa e cada evento recebido, com origem, resultado e motivo.
@@ -278,12 +300,12 @@ Sem túnel, a aplicação continua funcionando pela reconciliação descrita aci
 
 ### O que é mock e por quê
 
-`src/modules/payments/gateway/mock.ts` é uma gateway falsa em memória. Ela **não substitui** a integração real e existe por dois motivos:
+`src/modules/payments/gateway/mock.ts` é uma gateway falsa em memória. Ela **não substitui** as integrações e existe por dois motivos:
 
 1. **Testes automatizados** não devem depender de rede nem de credenciais.
-2. **Rodar o projeto sem conta na Pagsmile**, com `PAYMENT_PROVIDER=mock`.
+2. **Rodar o projeto sem conta em nenhuma gateway**, com `PAYMENT_PROVIDER=mock`.
 
-Com o mock ativo, a API registra `POST /api/dev/payments/:id/simulate` e o frontend mostra o painel "Modo demonstração". Com `PAYMENT_PROVIDER=pagsmile` essa rota não existe, e a API se recusa a subir com mock em `NODE_ENV=production`.
+Com o mock ativo, a API registra `POST /api/dev/payments/:id/simulate` e o frontend mostra o painel "Modo demonstração". Com `PAYMENT_PROVIDER=pagsmile` essa rota não existe. A API também se recusa a subir com mock em `NODE_ENV=production`.
 
 Todo o restante (pedidos, máquina de estados, webhook, validação de assinatura, banco) é o código real nos dois modos.
 
@@ -422,8 +444,8 @@ Todo erro segue o mesmo formato:
 ## Testes
 
 ```bash
-cd backend && npm test        # 92 testes
-cd frontend && npm test       # 24 testes
+cd backend && npm test        # 101 testes
+cd frontend && npm test       # 25 testes
 ```
 
 Não é preciso banco nem credenciais: os testes de integração sobem a API em uma porta local, sobre PGlite (Postgres em memória) com as migrations reais e a gateway falsa. Nos testes, cada resposta também é conferida contra o esquema declarado da rota.
@@ -432,6 +454,7 @@ O que a suíte do backend cobre:
 
 - **Unidade:** validação de CPF, conversão de valores, máquina de estados, assinatura do webhook (corpo adulterado, segredo errado, horário fora da janela, header malformado) e validação do `.env`.
 - **Cliente da Pagsmile** (`fetch` simulado): URL, autenticação e corpo enviados; tratamento de erro de negócio, timeout, resposta inválida; garantia de que a chave não aparece em mensagens de erro.
+- **Cliente da Juntos Se Faz** (staging falso, fiel à documentação): autenticação, ausência de dados pessoais, erros e o fluxo completo de aprovação e recusa.
 - **Integração (API inteira):** produtos com paginação e filtros; criação de pedido com preço calculado no servidor; idempotência com requisições simultâneas; início de pagamento sem cobrança duplicada; falha da gateway seguida de nova tentativa; webhook aprovando, repetido, atrasado, com valor divergente e com assinatura inválida; estorno; reconciliação sob demanda e automática; cancelamento, inclusive pagamento confirmado depois do cancelamento.
 - **Autenticação e painel:** hash de senha; login; mesma resposta para e-mail inexistente e senha errada; token forjado, sem assinatura (`alg: none`), expirado e de usuário sem permissão; listagem com filtro e paginação; histórico de eventos e sinalização de pagamento para revisão.
 - **Logs e limites:** `requestId` em todas as linhas, ausência de segredos e dados pessoais, limite de requisições com `X-Forwarded-For` forjado.
@@ -455,7 +478,8 @@ Outros comandos: `npm run typecheck` (nas duas pastas) e `npm run build`.
 ## Decisões e limitações conhecidas
 
 <!-- ATENÇÃO (candidato): atualize o item abaixo depois de testar com credenciais reais. -->
-- **Sandbox da Pagsmile ainda não exercitado com credenciais.** O cliente segue a documentação oficial e é testado contra respostas documentadas, com `fetch` simulado. O fluxo completo foi validado com a gateway simulada; falta a prova com uma conta de sandbox.
+- **Gateways ainda não exercitadas com credenciais.** Os clientes seguem a documentação oficial e são testados contra respostas documentadas, com `fetch` simulado. O fluxo completo foi validado com a gateway falsa.
+- **Simulação pública no staging.** Com `juntosefaz`, quem tem o link do pedido pode simular o resultado do pagamento. É aceitável porque o ambiente não movimenta dinheiro; em produção essa capacidade não existiria.
 - **Cliente sem conta.** Só o painel administrativo tem login. Quem compra acessa o pedido pelo UUID, que não é adivinhável, e a resposta traz o CPF mascarado. Em produção eu adicionaria conta de cliente ou um token de acesso por pedido.
 - **Token do painel no `sessionStorage`.** Some ao fechar a aba e expira em 2 horas. Um cookie `HttpOnly` protegeria melhor contra XSS, ao custo de tratar CSRF; para um painel de demonstração preferi o caminho mais simples.
 - **Painel somente leitura.** Ele mostra pedidos, tentativas e eventos, incluindo os marcados para revisão, mas não executa ações.
@@ -479,7 +503,7 @@ Usei IA neste projeto e descrevo aqui como.
 
 **Em quais etapas:**
 
-- Leitura da documentação da Pagsmile e levantamento dos endpoints de Payin, consulta e notificação.
+- Leitura da documentação das gateways e levantamento dos endpoints de Payin, consulta e notificação.
 - Proposta da arquitetura, do modelo de dados e da máquina de estados.
 - Migração da API de Fastify para Express, para alinhar com a stack da vaga, e inclusão do painel administrativo com autenticação.
 - Geração da primeira versão do código do backend, do frontend, dos testes, dos Dockerfiles e deste README.
@@ -489,7 +513,7 @@ Usei IA neste projeto e descrevo aqui como.
 
 **Como o código foi verificado durante a geração:**
 
-- Suíte automatizada (92 testes no backend, 24 no frontend) e verificação de tipos, rodando a cada etapa.
+- Suíte automatizada (101 testes no backend, 25 no frontend) e verificação de tipos, rodando a cada etapa.
 - Aplicação executada com Docker Compose sobre um PostgreSQL 16 real, com o fluxo completo exercitado por HTTP.
 - Fluxo completo exercitado em navegador (computador e 375 px) com a gateway simulada: vitrine, carrinho, validação do checkout, PIX pendente, recusa, expiração, aprovação, cancelamento, histórico e painel administrativo.
 

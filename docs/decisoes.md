@@ -27,7 +27,7 @@ Registro curto das decisões que mais influenciam o código: o problema, o que f
 
 **Problema.** Regra de pagamento misturada com detalhes de um provedor é difícil de testar e de trocar.
 
-**Escolha.** O serviço de pagamentos conhece só a interface `PaymentGateway` (`gateway/types.ts`): criar cobrança e consultar cobrança. Cada implementação cuida do próprio protocolo e **traduz os próprios status** para os nossos. A máquina de estados não sabe o que é um `RISK_CONTROLLING`.
+**Escolha.** O serviço de pagamentos conhece só a interface `PaymentGateway` (`gateway/types.ts`): criar cobrança e consultar cobrança. Cada implementação cuida do próprio protocolo e **traduz os próprios status** para os nossos. A máquina de estados não sabe o que é um `RISK_CONTROLLING`. Há duas integrações, Pagsmile e Juntos Se Faz, e a segunda entrou sem mudar a máquina de estados. Simular um resultado é uma capacidade opcional (`simulate?`): sem ela, a rota de simulação nem existe.
 
 **O que se perde.** A interface cobre só o que a loja usa. O webhook ainda é específico da Pagsmile (`handleNotification`), porque formato e assinatura mudam muito entre provedores; com uma segunda gateway que envie webhooks, ele também viraria parte da interface.
 
