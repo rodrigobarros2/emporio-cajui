@@ -35,6 +35,8 @@ export interface Payment {
   payUrl: string | null;
   failureReason: string | null;
   paidAt: string | null;
+  /** Até quando o PIX pode ser pago. */
+  expiresAt: string;
   createdAt: string;
   updatedAt: string;
 }

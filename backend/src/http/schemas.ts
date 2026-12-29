@@ -131,6 +131,7 @@ export const paymentSchema = z.object({
   payUrl: z.string().nullable(),
   failureReason: z.string().nullable(),
   paidAt: z.string().nullable(),
+  expiresAt: z.string().describe('Até quando o PIX pode ser pago'),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -238,6 +239,7 @@ export function toPaymentDto(payment: Payment): z.infer<typeof paymentSchema> {
     payUrl: open ? payment.payUrl : null,
     failureReason: payment.failureReason,
     paidAt: payment.paidAt?.toISOString() ?? null,
+    expiresAt: payment.expiresAt.toISOString(),
     createdAt: payment.createdAt.toISOString(),
     updatedAt: payment.updatedAt.toISOString(),
   };

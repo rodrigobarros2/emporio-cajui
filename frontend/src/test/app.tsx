@@ -29,6 +29,7 @@ export const makePayment = (changes: Partial<Payment> = {}): Payment => ({
   payUrl: null,
   failureReason: null,
   paidAt: null,
+  expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
   createdAt: '2026-12-28T12:00:00.000Z',
   updatedAt: '2026-12-28T12:00:00.000Z',
   ...changes,

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ErrorNotice, Spinner } from '../components/Feedback';
 import { ApiError, api, errorMessage, type Order, type Payment } from '../lib/api';
-import { formatDateTime, formatMoney } from '../lib/format';
+import { formatCountdown, formatDateTime, formatMoney, formatTime } from '../lib/format';
 import { usePageTitle } from '../lib/page-title';
 
 /** De quanto em quanto tempo a tela relê o pedido enquanto espera o pagamento. */
@@ -341,6 +341,7 @@ function AwaitingPayment(props: {
       <p className="mt-2 flex items-center gap-2 text-sombra" role="status">
         <Spinner className="size-4" /> Aguardando pagamento. Esta página atualiza sozinha.
       </p>
+      <Deadline expiresAt={payment.expiresAt} />
 
       {payment.pixCode ? (
         <>
@@ -406,6 +407,32 @@ function AwaitingPayment(props: {
       </button>
       {props.checkError && <p className="mt-2 text-sm font-semibold text-caju">{props.checkError}</p>}
     </div>
+  );
+}
+
+/**
+ * Prazo do PIX. O contador só informa: quem encerra a cobrança é a API, depois
+ * de conferir com a gateway que ela não foi paga.
+ */
+function Deadline({ expiresAt }: { expiresAt: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const remaining = new Date(expiresAt).getTime() - now;
+  return (
+    // aria-live="off": sem isso, o leitor de tela falaria a cada segundo.
+    <p role="timer" aria-live="off" className="mt-3 rounded-full bg-cajuina-claro px-4 py-1.5 text-sm font-semibold">
+      {remaining > 0 ? (
+        <>
+          Pague até {formatTime(expiresAt)}. Faltam <span className="tabular-nums">{formatCountdown(remaining)}</span>
+        </>
+      ) : (
+        'O prazo terminou. Conferindo se o pagamento entrou…'
+      )}
+    </p>
   );
 }
 

@@ -38,6 +38,18 @@ export function isValidCpf(value: string): boolean {
   return checkDigit(d, 9) === Number(d[9]) && checkDigit(d, 10) === Number(d[10]);
 }
 
+/** 125000 ms -> "2:05" */
+export function formatCountdown(ms: number): string {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}` : `${minutes}:${pad(seconds % 60)}`;
+}
+
+export const formatTime = (iso: string): string =>
+  new Intl.DateTimeFormat('pt-BR', { timeStyle: 'short' }).format(new Date(iso));
+
 export function formatDateTime(iso: string): string {
   return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
 }

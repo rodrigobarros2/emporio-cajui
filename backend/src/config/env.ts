@@ -47,6 +47,8 @@ const envSchema = z
     JUNTOSEFAZ_BASE_URL: z.string().url().default('https://www.juntosefaz.com.br/gateway/api/v1'),
     JUNTOSEFAZ_TOKEN: z.string().optional(),
 
+    /** Por quanto tempo um PIX gerado pode ser pago. */
+    PIX_EXPIRATION_MINUTES: z.coerce.number().int().min(1).max(1440).default(30),
     /** Tempo máximo de espera por uma resposta da gateway. */
     GATEWAY_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
     /** Diferença máxima aceita entre o timestamp do webhook e o relógio do servidor. */

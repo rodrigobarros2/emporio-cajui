@@ -121,6 +121,7 @@ export function buildApp(options: AppOptions): BuiltApp {
     publicApiUrl: env.PUBLIC_API_URL,
     frontendUrl: env.FRONTEND_URL[0]!,
     expectedAppId: env.PAGSMILE_APP_ID,
+    pixExpirationMinutes: env.PIX_EXPIRATION_MINUTES,
   });
   const auth = new AuthService(db, env.JWT_SECRET);
   const admin = new AdminService(db);
