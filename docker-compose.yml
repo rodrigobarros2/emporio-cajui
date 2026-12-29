@@ -31,6 +31,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      # /health também confere a conexão com o banco.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3333/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
 
   web:
     build:
@@ -40,7 +47,8 @@ services:
     ports:
       - "5173:80"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
 volumes:
   pgdata:
