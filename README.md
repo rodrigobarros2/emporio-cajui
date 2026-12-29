@@ -2,7 +2,7 @@
 
 Loja virtual de produtos regionais do Piauí com checkout por **PIX**, feita como desafio técnico para a vaga de Desenvolvedor Fullstack Pleno.
 
-A pessoa escolhe produtos, informa seus dados, recebe um código PIX e acompanha o estado do pagamento em tempo real. O projeto tem frontend e backend próprios e integra duas gateways em ambiente de testes, **Pagsmile** e **Juntos Se Faz**, escolhidas por uma variável de ambiente.
+A pessoa escolhe produtos, informa seus dados, recebe um código PIX e acompanha o estado do pagamento em tempo real. O projeto tem frontend e backend próprios e usa a gateway **Juntos Se Faz** em ambiente de testes (staging). A **Pagsmile** (sandbox) também está integrada, e a troca é feita por uma variável de ambiente.
 
 > Loja de demonstração: nenhum produto é enviado e os pagamentos rodam em ambiente de teste.
 
@@ -111,7 +111,7 @@ Pré-requisitos: **Docker** com Compose, ou **Node.js 20+** e um PostgreSQL.
 ### Opção 1: tudo com Docker
 
 ```bash
-cp backend/.env.example backend/.env    # preencha JWT_SECRET, ADMIN_PASSWORD e as credenciais do sandbox
+cp backend/.env.example backend/.env    # preencha JWT_SECRET, ADMIN_PASSWORD e JUNTOSEFAZ_TOKEN
 docker compose up --build
 ```
 
@@ -130,7 +130,7 @@ docker compose up -d db
 
 # 2. Backend
 cd backend
-cp .env.example .env                    # preencha JWT_SECRET, ADMIN_PASSWORD e as credenciais do sandbox
+cp .env.example .env                    # preencha JWT_SECRET, ADMIN_PASSWORD e JUNTOSEFAZ_TOKEN
 npm install
 npm run db:setup                        # migrations + catálogo inicial
 npm run dev                             # http://localhost:3333
@@ -144,7 +144,7 @@ npm run dev                             # http://localhost:5173
 
 ### Sem credenciais da gateway
 
-Para ver a aplicação funcionando sem conta na Pagsmile, use `PAYMENT_PROVIDER=mock` no `backend/.env`. Nesse modo a API usa uma gateway falsa em memória e a tela do pedido mostra um painel "Modo demonstração" para simular aprovação, recusa e expiração. Veja [o que é mock](#o-que-é-mock-e-por-quê).
+Para ver a aplicação funcionando sem conta em nenhuma gateway, use `PAYMENT_PROVIDER=mock` no `backend/.env`. Nesse modo a API usa uma gateway falsa em memória e a tela do pedido mostra um painel "Modo demonstração" para simular aprovação, recusa e expiração. Veja [o que é mock](#o-que-é-mock-e-por-quê).
 
 ### Banco de dados
 
@@ -169,7 +169,7 @@ Os arquivos `.env` não vão para o Git; `backend/.env.example` e `frontend/.env
 | `JWT_SECRET` | sim | | Segredo que assina os tokens do painel (32+ caracteres). |
 | `ADMIN_EMAIL` | não | | E-mail do administrador criado pelo seed. |
 | `ADMIN_PASSWORD` | não | | Senha do administrador (10+ caracteres). |
-| `PAYMENT_PROVIDER` | não | `pagsmile` | `pagsmile` (sandbox), `juntosefaz` (staging) ou `mock`. |
+| `PAYMENT_PROVIDER` | não | `juntosefaz` | `juntosefaz` (staging), `pagsmile` (sandbox) ou `mock`. |
 | `PAGSMILE_BASE_URL` | não | `https://gateway-test.pagsmile.com` | Endereço do sandbox. |
 | `PAGSMILE_APP_ID` | com `pagsmile` | | App ID do sandbox. |
 | `PAGSMILE_SECURITY_KEY` | com `pagsmile` | | Chave de segurança do sandbox. |
@@ -191,6 +191,8 @@ A API valida essas variáveis ao subir. Se faltar algo, ela para com uma mensage
 | `VITE_API_URL` | `http://localhost:3333` | Endereço da API. É a única configuração do frontend e não é segredo. |
 
 ## Gateway e fluxo de pagamento
+
+**Gateway principal: Juntos Se Faz, ambiente staging**, método PIX. A Pagsmile ficou como segunda integração porque o acesso ao painel e às chaves depende de contato com a equipe comercial deles.
 
 | `PAYMENT_PROVIDER` | O que é | O PIX pode ser pago? | Como o pagamento é confirmado |
 | --- | --- | --- | --- |
@@ -478,7 +480,7 @@ Outros comandos: `npm run typecheck` (nas duas pastas) e `npm run build`.
 ## Decisões e limitações conhecidas
 
 <!-- ATENÇÃO (candidato): atualize o item abaixo depois de testar com credenciais reais. -->
-- **Gateways ainda não exercitadas com credenciais.** Os clientes seguem a documentação oficial e são testados contra respostas documentadas, com `fetch` simulado. O fluxo completo foi validado com a gateway falsa.
+- **Pagsmile ainda não exercitada com credenciais.** O cliente segue a documentação oficial e é testado contra respostas documentadas, com `fetch` simulado. A Juntos Se Faz foi exercitada com token real de staging.
 - **Simulação pública no staging.** Com `juntosefaz`, quem tem o link do pedido pode simular o resultado do pagamento. É aceitável porque o ambiente não movimenta dinheiro; em produção essa capacidade não existiria.
 - **Cliente sem conta.** Só o painel administrativo tem login. Quem compra acessa o pedido pelo UUID, que não é adivinhável, e a resposta traz o CPF mascarado. Em produção eu adicionaria conta de cliente ou um token de acesso por pedido.
 - **Token do painel no `sessionStorage`.** Some ao fechar a aba e expira em 2 horas. Um cookie `HttpOnly` protegeria melhor contra XSS, ao custo de tratar CSRF; para um painel de demonstração preferi o caminho mais simples.
@@ -515,6 +517,7 @@ Usei IA neste projeto e descrevo aqui como.
 
 - Suíte automatizada (101 testes no backend, 25 no frontend) e verificação de tipos, rodando a cada etapa.
 - Aplicação executada com Docker Compose sobre um PostgreSQL 16 real, com o fluxo completo exercitado por HTTP.
+- Fluxo de compra exercitado em navegador com a API de staging da Juntos Se Faz e token real: cobrança, recusa, expiração, nova tentativa, consulta e aprovação.
 - Fluxo completo exercitado em navegador (computador e 375 px) com a gateway simulada: vitrine, carrinho, validação do checkout, PIX pendente, recusa, expiração, aprovação, cancelamento, histórico e painel administrativo.
 
 **Minha revisão e meus testes:**

@@ -35,7 +35,7 @@ const envSchema = z
     ADMIN_EMAIL: z.email().optional(),
     ADMIN_PASSWORD: z.string().min(10, 'ADMIN_PASSWORD precisa ter ao menos 10 caracteres').optional(),
 
-    PAYMENT_PROVIDER: z.enum(['pagsmile', 'juntosefaz', 'mock']).default('pagsmile'),
+    PAYMENT_PROVIDER: z.enum(['pagsmile', 'juntosefaz', 'mock']).default('juntosefaz'),
     PAGSMILE_BASE_URL: z.string().url().default('https://gateway-test.pagsmile.com'),
     PAGSMILE_APP_ID: z.string().optional(),
     PAGSMILE_SECURITY_KEY: z.string().optional(),
