@@ -40,7 +40,7 @@ Registro curto das decisões que mais influenciam o código: o problema, o que f
 
 **Escolha.** As transições permitidas estão em uma tabela (`state-machine.ts`) e uma única função muda status (`changeStatusInTx`). Ela registra o evento, trava pedido e pagamento, confere a transição e atualiza os dois na mesma transação. Estados finais não voltam atrás.
 
-**Caso difícil.** O cliente cancela e paga o PIX logo depois. O pedido não é reaberto, porque a loja já o deu como encerrado, mas o dinheiro também não some: o pagamento recebe `needs_review`, aparece no painel e gera um log de erro.
+**Caso difícil.** O cliente cancela e paga o PIX quase ao mesmo tempo. A loja consulta e encerra a cobrança na gateway antes de cancelar o pedido; se o dinheiro já entrou, vale o pagamento. Se ele só aparecer depois, o pedido não é reaberto, porque a loja já o deu como encerrado, mas o dinheiro também não some: o pagamento recebe `needs_review`, aparece no painel e gera um log de erro.
 
 **O que se perde.** Travar linhas serializa eventos do mesmo pedido. É o efeito desejado, e pedidos diferentes não se bloqueiam.
 
@@ -48,7 +48,7 @@ Registro curto das decisões que mais influenciam o código: o problema, o que f
 
 **Problema.** Webhook pode se perder (queda, deploy, `localhost`). Só consultar a gateway é lento e gera tráfego.
 
-**Escolha.** O webhook é o caminho rápido. A reconciliação é a garantia: a tela do pedido consulta enquanto está aberta e, no servidor, `payments/reconciler.ts` confere as cobranças em aberto. A cada minuto na primeira hora, a cada 30 minutos depois, por até 3 dias. Cobranças canceladas ou expiradas na loja também são conferidas, porque a gateway não sabe disso.
+**Escolha.** O webhook é o caminho rápido. A reconciliação é a garantia: a tela do pedido consulta enquanto está aberta e, no servidor, `payments/reconciler.ts` confere as cobranças em aberto. A cada minuto na primeira hora, a cada 30 minutos depois, por até 3 dias. Cobranças canceladas ou expiradas na loja também são conferidas: o encerramento na gateway pode ter falhado, e então é pedido de novo, ou o PIX pode ter sido pago no mesmo instante.
 
 **Validade do PIX.** O prazo fica gravado na cobrança (`expires_at`) e é a mesma reconciliação que a encerra, sempre depois de consultar a gateway. Expirar só pelo relógio seria mais simples, mas recusaria quem pagou no último minuto.
 
