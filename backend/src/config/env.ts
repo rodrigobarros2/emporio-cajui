@@ -29,6 +29,9 @@ const envSchema = z
      */
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
 
+    /** Pasta com a loja compilada. Se definida, a API também serve a loja (deploy em um contêiner só). */
+    STOREFRONT_DIR: z.string().optional(),
+
     /** Segredo que assina os tokens do painel administrativo. */
     JWT_SECRET: z.string().min(32, 'JWT_SECRET precisa ter ao menos 32 caracteres'),
     /** Se definidos, o seed cria (ou atualiza) o administrador com estes dados. */

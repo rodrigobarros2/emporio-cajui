@@ -104,3 +104,13 @@ Registro curto das decisões que mais influenciam o código: o problema, o que f
 **Situação.** A loja foi publicada assim e testada em dezembro de 2026. Depois o ambiente foi apagado, para não gerar custo.
 
 **Quando mudar.** Com tráfego real: domínio próprio, contêineres no ECS Fargate atrás de um load balancer e banco Multi-AZ. O limite de requisições, hoje na memória da API, iria para o Redis.
+
+## 10. Demonstração gratuita: um contêiner no Render e banco no Neon
+
+**Problema.** A AWS custava cerca de US$ 35 por mês, demais para uma loja de demonstração.
+
+**Escolha.** Loja e API no mesmo contêiner, no plano gratuito do Render, com o PostgreSQL no Neon ([`deploy/render`](../deploy/render/README.md)). O Express passa a servir os arquivos da loja quando `STOREFRONT_DIR` está definida. O código da aplicação é o mesmo da AWS: mudam só o Dockerfile e as variáveis.
+
+**O que se perde.** O serviço dorme sem visitas, e o primeiro acesso demora cerca de um minuto. Enquanto dorme, a reconciliação não roda: um PIX vencido só é encerrado quando alguém volta à loja. As regras de cabeçalho existem em dois lugares, no nginx e no Express.
+
+**Quando mudar.** Com clientes reais, qualquer plano pago que não durma, ou a estrutura da AWS da decisão 9.

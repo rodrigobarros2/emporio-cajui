@@ -2,12 +2,14 @@ import cors from 'cors';
 import express, { Router, type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
+import { resolve } from 'node:path';
 import type { DestinationStream, Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
 import type { Env } from './config/env.js';
 import type { Db } from './db/client.js';
 import { RequestValidationError, buildOpenApiDocument, registerRoutes } from './http/route-kit.js';
+import { storefront } from './http/storefront.js';
 import {
   adminRoutes,
   authRoutes,
@@ -158,7 +160,7 @@ export function buildApp(options: AppOptions): BuiltApp {
         res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
       },
       // O health check roda a cada poucos segundos e não diz nada quando dá certo.
-      autoLogging: { ignore: (req) => req.url === '/health' },
+      autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/health/live' },
     }),
   );
   app.use(
@@ -210,6 +212,11 @@ export function buildApp(options: AppOptions): BuiltApp {
   registerRoutes(apiRouter, apiDefinitions, { validateResponses });
   app.use(API_PREFIX, apiRouter);
 
+  // Só diz que o processo responde. Hospedagens que checam a cada poucos segundos usam
+  // esta rota, para não manter acordado um banco que suspende quando fica ocioso (Neon).
+  app.get('/health/live', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
   app.get('/health', async (_req, res) => {
     try {
       await db.execute('select 1');
@@ -233,6 +240,8 @@ export function buildApp(options: AppOptions): BuiltApp {
     res.json(openApiDocument);
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument, { customSiteTitle: 'Empório Cajuí API' }));
+
+  if (env.STOREFRONT_DIR) app.use(storefront(resolve(env.STOREFRONT_DIR)));
 
   app.use((req, res) => {
     res.status(404).json({

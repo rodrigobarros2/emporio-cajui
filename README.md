@@ -31,7 +31,7 @@ Loja em http://localhost:5173, painel em http://localhost:5173/admin (`admin@emp
 | Frontend | React 19 + Vite + Tailwind CSS 4 | TanStack Query cuida de cache e atualização do pagamento; React Hook Form valida o checkout. |
 | Autenticação | JWT + scrypt | Token de 2 horas para o painel; senha guardada só como hash. |
 | Testes | Vitest + PGlite + Testing Library | A API inteira roda nos testes sobre um Postgres em memória, sem Docker. |
-| Infra | Docker Compose + GitHub Actions + AWS | Um comando sobe tudo; a CI roda tipos, testes e build. |
+| Infra | Docker Compose + GitHub Actions + Render e Neon (antes, AWS) | Um comando sobe tudo; a CI roda tipos, testes e build. |
 
 ## Arquitetura
 
@@ -128,6 +128,7 @@ No frontend há só `VITE_API_URL` (padrão `http://localhost:3333`), que não �
 | `PORT` | não | `3333` | Porta da API. |
 | `FRONTEND_URL` | não | `http://localhost:5173` | Origem liberada no CORS (várias, separadas por vírgula). |
 | `PUBLIC_API_URL` | não | `http://localhost:3333` | URL pública da API. Base da `notify_url` enviada à gateway. |
+| `STOREFRONT_DIR` | não | | Pasta da loja compilada. Com ela, a API também serve a loja, e um contêiner basta. |
 | `TRUST_PROXY_HOPS` | não | `0` | Quantos proxies confiáveis ficam na frente da API. Com `0`, `X-Forwarded-For` é ignorado, para ninguém forjar o IP e escapar do limite de requisições. |
 | `JUNTOSEFAZ_BASE_URL` | não | `https://www.juntosefaz.com.br/gateway/api/v1` | Endereço da API de staging. |
 | `PIX_EXPIRATION_MINUTES` | não | `30` | Validade de cada PIX, de 1 a 1440 minutos. |
@@ -180,7 +181,7 @@ Como a documentação pede só dados fictícios, nome, CPF, e-mail e telefone **
 
 | Método | Rota | Descrição |
 | --- | --- | --- |
-| `GET` | `/health` | Verifica API e banco. |
+| `GET` | `/health` | Verifica API e banco. `/health/live` verifica só a API. |
 | `GET` | `/api/products` | Lista produtos. Query: `search`, `category`, `page`, `pageSize`. |
 | `GET` | `/api/products/:id` | Detalhe de um produto. |
 | `POST` | `/api/orders` | Cria um pedido. Header opcional `Idempotency-Key`. |
