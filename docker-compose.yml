@@ -8,7 +8,8 @@ services:
       POSTGRES_PASSWORD: cajui
       POSTGRES_DB: cajui
     ports:
-      - "5432:5432"
+      # Só nesta máquina: a senha é de desenvolvimento e está no repositório.
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
