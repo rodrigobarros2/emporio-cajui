@@ -31,7 +31,7 @@ Regiões `us-east-1` e `us-east-2`, preços de tabela de dezembro de 2026, 730 h
 | Secrets Manager (3 segredos) | 1,20 |
 | **Total** | **≈ 35** |
 
-A cobrança é por hora de uso, cerca de US$ 1,16 por dia, e para quando a stack é apagada. Uma conta nova no [plano gratuito](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier.html) recebe US$ 100 em créditos e não é cobrada: o crédito cobre perto de 3 meses.
+A cobrança é por hora de uso, cerca de US$ 1,16 por dia, e para quando a stack é apagada. Quem nunca teve conta na AWS recebe US$ 100 em créditos no [plano gratuito](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier.html), perto de 3 meses. No plano pago, vale definir um limite de gastos no faturamento.
 
 ## Publicar
 
@@ -48,9 +48,13 @@ Se a criação falhar, a aba **Events** mostra o motivo na primeira linha vermel
 ## Operar
 
 - **Terminal do servidor:** EC2 > Instances > `emporio-cajui` > Connect > Session Manager. Não há porta SSH aberta.
-- **Atualizar para a versão da `main`:**
+- **Atualizar para a versão da `main`:** no terminal do servidor. As migrações do banco rodam sozinhas quando a API sobe, e os pedidos são mantidos.
   ```bash
-  cd /opt/emporio-cajui && sudo git pull && cd deploy/aws && sudo docker compose up -d --build
+  cd /opt/emporio-cajui && sudo git fetch origin main && sudo git checkout -B main origin/main
+  cd deploy/aws && sudo docker compose up -d --build
   ```
 - **Logs da API:** CloudWatch > Log groups (nome na aba **Outputs**).
-- **Encerrar e parar o custo:** CloudFormation > `emporio-cajui` > Delete. Isso apaga também o banco e os pedidos.
+- **Encerrar e parar o custo:** CloudFormation > `emporio-cajui` > **Delete**. Isso apaga servidor, banco (sem cópia final, os pedidos se perdem), disco, endereço público, segredos e logs. Confira depois:
+  - CloudFormation: a stack some da lista ou aparece como `DELETE_COMPLETE`.
+  - EC2 (Instances e Elastic IPs) e RDS (Databases e Snapshots): nada com o nome `emporio-cajui`.
+  - Faturamento: o valor do mês para de subir depois de um dia.
