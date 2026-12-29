@@ -1,6 +1,6 @@
 # Exemplos e erros da API
 
-A referência completa é o Swagger, em `/docs` ([no ar](https://emporio-cajui.77-113-100-219.sslip.io/docs/) ou em http://localhost:3333/docs). A lista de rotas está no [README](../README.md#documentação-da-api).
+A referência completa é o Swagger, em `/docs` (http://localhost:3333/docs, com o projeto rodando). A lista de rotas está no [README](../README.md#documentação-da-api).
 
 ## Exemplos
 

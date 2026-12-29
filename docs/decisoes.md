@@ -101,4 +101,6 @@ Registro curto das decisões que mais influenciam o código: o problema, o que f
 
 **O que se perde.** Um servidor só: durante uma atualização ou falha dele, a loja fica fora do ar. O domínio usa o `sslip.io`, um serviço gratuito de terceiros que resolve o IP escrito no próprio nome.
 
+**Situação.** A loja foi publicada assim e testada em dezembro de 2026. Depois o ambiente foi apagado, para não gerar custo.
+
 **Quando mudar.** Com tráfego real: domínio próprio, contêineres no ECS Fargate atrás de um load balancer e banco Multi-AZ. O limite de requisições, hoje na memória da API, iria para o Redis.

@@ -6,8 +6,6 @@ A pessoa escolhe produtos, informa seus dados, recebe um código PIX com prazo d
 
 > Loja de demonstração: nenhum produto é enviado e os pagamentos rodam em ambiente de teste.
 
-**Loja no ar, na AWS:** https://emporio-cajui.77-113-100-219.sslip.io
-
 **Para rodar na sua máquina em um comando, sem credenciais** (gateway simulada, [entenda por quê](#modo-sem-credenciais-mock)):
 
 ```bash
@@ -178,7 +176,7 @@ Como a documentação pede só dados fictícios, nome, CPF, e-mail e telefone **
 
 ## Documentação da API
 
-**Swagger:** [no ar](https://emporio-cajui.77-113-100-219.sslip.io/docs/) ou em http://localhost:3333/docs (JSON em `/docs/json`). É gerado dos mesmos esquemas que validam as requisições. Mais exemplos e a tabela de erros estão em [`docs/api.md`](docs/api.md).
+**Swagger:** http://localhost:3333/docs, com o projeto rodando (JSON em `/docs/json`). É gerado dos mesmos esquemas que validam as requisições. Mais exemplos e a tabela de erros estão em [`docs/api.md`](docs/api.md).
 
 | Método | Rota | Descrição |
 | --- | --- | --- |
@@ -280,5 +278,4 @@ O porquê das escolhas de arquitetura está em [`docs/decisoes.md`](docs/decisoe
 ## Links
 
 - Repositório: https://github.com/rodrigobarros2/emporio-cajui
-- Loja no ar: **https://emporio-cajui.77-113-100-219.sslip.io**, com a [documentação da API](https://emporio-cajui.77-113-100-219.sslip.io/docs/). Usa o ambiente de testes da Juntos Se Faz, então nenhum PIX é cobrado de verdade. A senha do painel vai no e-mail de entrega
-- Deploy: AWS (EC2, RDS e CloudWatch), criado pelo CloudFormation em [`deploy/aws`](deploy/aws/README.md)
+- Deploy: AWS (EC2, RDS e CloudWatch), criado pelo CloudFormation em [`deploy/aws`](deploy/aws/README.md). A loja foi publicada e testada na AWS em dezembro de 2026 e depois desligada, para não gerar custo. O mesmo arquivo recria tudo
