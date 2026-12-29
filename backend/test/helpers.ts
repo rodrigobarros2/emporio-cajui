@@ -30,6 +30,7 @@ export interface InjectResponse {
   statusCode: number;
   body: string;
   json: () => any;
+  headers: Headers;
 }
 
 /** Cliente HTTP mínimo dos testes: faz requisições reais contra a API em uma porta local. */
@@ -42,6 +43,8 @@ export interface TestContext {
   db: Db;
   gateway: MockGateway;
   payments: PaymentsService;
+  /** Registros de log emitidos pela API (com LOG_LEVEL diferente de silent). */
+  logs: Array<Record<string, any>>;
   env: Env;
   close: () => Promise<void>;
 }
@@ -69,7 +72,13 @@ export async function createTestContext(envOverrides: Record<string, string> = {
   await new AuthService(db, JWT_SECRET).upsertAdmin(ADMIN.email, ADMIN.password);
 
   const gateway = new MockGateway();
-  const { app: expressApp, payments } = buildApp({ env, db, gateway });
+  const logs: TestContext['logs'] = [];
+  const { app: expressApp, payments } = buildApp({
+    env,
+    db,
+    gateway,
+    logDestination: { write: (line) => void logs.push(JSON.parse(line)) },
+  });
   const server = await new Promise<import('node:http').Server>((resolve) => {
     const listening = expressApp.listen(0, '127.0.0.1', () => resolve(listening));
   });
@@ -87,7 +96,7 @@ export async function createTestContext(envOverrides: Record<string, string> = {
         body: payload === undefined ? undefined : isText ? payload : JSON.stringify(payload),
       });
       const body = await response.text();
-      return { statusCode: response.status, body, json: () => JSON.parse(body) };
+      return { statusCode: response.status, body, json: () => JSON.parse(body), headers: response.headers };
     },
   };
 
@@ -96,6 +105,7 @@ export async function createTestContext(envOverrides: Record<string, string> = {
     db,
     gateway,
     payments,
+    logs,
     env,
     close: async () => {
       await new Promise((resolve) => server.close(resolve));

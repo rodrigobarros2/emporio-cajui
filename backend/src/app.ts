@@ -2,7 +2,7 @@ import cors from 'cors';
 import express, { Router, type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
-import { pino, type Logger } from 'pino';
+import type { DestinationStream, Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
 import swaggerUi from 'swagger-ui-express';
 import type { Env } from './config/env.js';
@@ -27,12 +27,16 @@ import type { PaymentGateway } from './modules/payments/gateway/types.js';
 import { PaymentsService } from './modules/payments/payments.service.js';
 import { ProductsService } from './modules/products/products.service.js';
 import { AppError } from './shared/errors.js';
+import { createLogger } from './shared/logger.js';
+import { REQUEST_ID_HEADER, requestContext } from './shared/request-context.js';
 
 export interface AppOptions {
   env: Env;
   db: Db;
   /** Permite injetar outra gateway (usado nos testes). */
   gateway?: PaymentGateway;
+  /** Para onde os logs vão. Padrão: saída do processo. */
+  logDestination?: DestinationStream;
 }
 
 export interface BuiltApp {
@@ -98,11 +102,7 @@ export function buildApp(options: AppOptions): BuiltApp {
   const { env, db } = options;
   const gateway = options.gateway ?? createGateway(env);
 
-  // Logs estruturados (JSON). Nunca registram credenciais nem assinaturas.
-  const logger = pino({
-    level: env.LOG_LEVEL,
-    redact: ['req.headers.authorization', 'req.headers["pagsmile-signature"]', 'req.headers.cookie'],
-  });
+  const logger = createLogger(env.LOG_LEVEL, options.logDestination);
 
   const products = new ProductsService(db);
   const orders = new OrdersService(db, products);
@@ -138,6 +138,8 @@ export function buildApp(options: AppOptions): BuiltApp {
   // Atrás de um load balancer, usa o IP real do cliente no limite de requisições.
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
+  // Vem primeiro: todo log emitido durante a requisição leva o mesmo requestId.
+  app.use(requestContext);
   app.use(pinoHttp({ logger }));
   app.use(
     helmet({
@@ -157,6 +159,7 @@ export function buildApp(options: AppOptions): BuiltApp {
       origin: env.FRONTEND_URL,
       methods: ['GET', 'POST', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Idempotency-Key', 'Authorization'],
+      exposedHeaders: [REQUEST_ID_HEADER],
     }),
   );
 
