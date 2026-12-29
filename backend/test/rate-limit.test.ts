@@ -33,3 +33,20 @@ describe('limite de tentativas de login', () => {
     expect(await bruteForce()).toEqual(Array(11).fill(401));
   });
 });
+
+describe('limite da simulação', () => {
+  it('impede que a rota pública dispare chamadas sem fim à gateway', async () => {
+    ctx = await createTestContext({ NODE_ENV: 'development' });
+    const statuses: number[] = [];
+    for (let attempt = 1; attempt <= 31; attempt++) {
+      const response = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/dev/payments/00000000-0000-4000-8000-000000000000/simulate',
+        payload: { outcome: 'SUCCESS' },
+      });
+      statuses.push(response.statusCode);
+    }
+    expect(statuses.slice(0, 30)).toEqual(Array(30).fill(404));
+    expect(statuses[30]).toBe(429);
+  });
+});

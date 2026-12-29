@@ -333,7 +333,7 @@ export function adminRoutes({ admin, guards }: RouteDeps): RouteDefinition[] {
  * Rota de simulação. Só é registrada quando a gateway em uso é de testes e o PIX
  * dela não pode ser pago (`juntosefaz` e `mock`); com a Pagsmile ela não existe.
  */
-export function devRoutes({ gateway, payments }: RouteDeps): RouteDefinition[] {
+export function devRoutes({ gateway, payments, guards }: RouteDeps): RouteDefinition[] {
   if (!gateway.simulate) return [];
   return [
     route({
@@ -343,9 +343,11 @@ export function devRoutes({ gateway, payments }: RouteDeps): RouteDefinition[] {
       summary: 'Simula o resultado de um pagamento',
       description: 
         'Disponível com `PAYMENT_PROVIDER=juntosefaz` ou `mock`, cujo PIX não pode ser pago. O backend pede o resultado à gateway e aplica a resposta dela. Não existe com a Pagsmile.',
+      // É pública e cada chamada vai até a gateway: sem limite, serviria para esgotar a cota da loja lá.
+      middlewares: [guards.syncLimit],
       params: idParamSchema,
       body: simulateBodySchema,
-      responses: { 200: { description: 'Pagamento atualizado', schema: paymentSchema }, 404: error('Pagamento não encontrado'), 409: error('Pagamento criado em outra gateway'), 502: error('Falha na gateway') },
+      responses: { 200: { description: 'Pagamento atualizado', schema: paymentSchema }, 404: error('Pagamento não encontrado'), 409: error('Pagamento criado em outra gateway'), 429: error('Muitas requisições'), 502: error('Falha na gateway') },
       handler: async ({ params, body }) => ({ body: toPaymentDto(await payments.simulatePayment(params.id, body.outcome)) }),
     }),
   ];

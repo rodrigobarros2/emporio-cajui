@@ -244,7 +244,7 @@ Não é preciso banco nem credenciais. Os testes cobrem pagamentos (repetição,
 - Credenciais da gateway só no backend, em variáveis de ambiente. Nada sensível no frontend nem no repositório.
 - Entrada validada com Zod em todas as rotas; consultas parametrizadas pelo ORM.
 - Painel com JWT de 2 horas, algoritmo fixo em HS256 e papel conferido a cada requisição. Senhas com scrypt e salt. O login responde igual para e-mail inexistente e senha errada, com limite de 10 tentativas por minuto.
-- CORS restrito à loja, cabeçalhos de segurança na loja (com CSP) e na API (Helmet) e limite de requisições: 120/min no geral e 20/min nas rotas de escrita.
+- CORS restrito à loja, cabeçalhos de segurança na loja (com CSP) e na API (Helmet) e limite de requisições: 120/min no geral, 20/min para criar, pagar ou cancelar pedidos e 30/min para consultar ou simular na gateway.
 - CPF mascarado nas respostas. Logs sem headers nem corpo. O histórico de eventos guarda só campos operacionais.
 - Erros 500 nunca devolvem stack trace nem SQL. O container da API roda sem privilégios.
 
