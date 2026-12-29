@@ -282,6 +282,25 @@ describe('webhook da gateway', () => {
     expect(flagged!.needsReview).toBe(true);
   });
 
+  it('aviso de estorno nunca aprova um pagamento, qualquer que seja o valor', async () => {
+    const { order, payment, row } = await orderWithPendingPayment();
+    const refundNotice = { ...successNotification(row), out_request_no: 'refund-1' };
+    await sendWebhook(ctx.app, { ...refundNotice, amount: '0.01' });
+    await sendWebhook(ctx.app, { ...refundNotice, out_request_no: 'refund-2' });
+
+    expect((await getPayment(payment.id)).status).toBe('PENDING');
+    expect((await getOrder(order.id)).status).toBe('AWAITING_PAYMENT');
+  });
+
+  it('aviso com valor errado não impede o aviso correto que chega depois', async () => {
+    const { order, row } = await orderWithPendingPayment();
+    await sendWebhook(ctx.app, { ...successNotification(row), amount: '0.01' });
+    expect((await getOrder(order.id)).status).toBe('AWAITING_PAYMENT');
+
+    await sendWebhook(ctx.app, successNotification(row));
+    expect((await getOrder(order.id)).status).toBe('PAID');
+  });
+
   it('não aprova sem valor, com app_id de outra loja ou com trade_no diferente', async () => {
     const { payment, row } = await orderWithPendingPayment();
     const base = successNotification(row);
@@ -292,6 +311,8 @@ describe('webhook da gateway', () => {
     await sendWebhook(ctx.app, { ...base, trade_no: 'OUTRA-COBRANCA' });
 
     expect((await getPayment(payment.id)).status).toBe('PENDING');
+    const events = await ctx.db.select().from(paymentEvents).where(eq(paymentEvents.paymentId, payment.id));
+    expect(events.filter((event) => event.outcome === 'rejected')).toHaveLength(3);
   });
 
   it('notificação repetida é processada uma única vez', async () => {

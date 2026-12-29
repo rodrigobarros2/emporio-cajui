@@ -322,7 +322,6 @@ export class PaymentsService {
       return 'unknown-payment';
     }
 
-    const isRefundEvent = Boolean(notification.out_request_no);
     const dedupeKey = `webhook:${notification.trade_no}:${notification.trade_status}:${notification.out_request_no ?? ''}`;
     const reject = (note: string) =>
       this.rejectEvent(payment.id, 'webhook', dedupeKey, notification.trade_status, toAuditPayload(notification), note);
@@ -337,8 +336,11 @@ export class PaymentsService {
       return reject('trade_no não corresponde à cobrança registrada');
     }
 
-    const target = mapPagsmileStatus(notification.trade_status);
-    if (target === 'SUCCEEDED' && !isRefundEvent) {
+    // `out_request_no` só vem em avisos de estorno: um aviso desses pode estornar,
+    // mas nunca aprovar, recusar ou cancelar a cobrança original.
+    const mapped = mapPagsmileStatus(notification.trade_status);
+    const target = notification.out_request_no && mapped !== 'REFUNDED' ? null : mapped;
+    if (target === 'SUCCEEDED') {
       // Sem valor, ou com valor diferente do pedido, não aprovamos.
       const amountCents = notification.amount === undefined ? null : decimalStringToCents(notification.amount);
       if (amountCents !== payment.amountCents) {
@@ -540,7 +542,11 @@ export class PaymentsService {
     return finish('applied');
   }
 
-  /** Registra um evento recusado e marca o pagamento para revisão. */
+  /**
+   * Registra um evento recusado e marca o pagamento para revisão. O motivo entra
+   * na chave: assim um aviso com dados errados não ocupa o lugar do aviso
+   * correto, que seria descartado como repetido.
+   */
   private async rejectEvent(
     paymentId: string,
     source: EventSource,
@@ -551,7 +557,15 @@ export class PaymentsService {
   ): Promise<ChangeOutcome> {
     const inserted = await this.db
       .insert(paymentEvents)
-      .values({ paymentId, source, dedupeKey, providerStatus, outcome: 'rejected', note, payload: payload ?? null })
+      .values({
+        paymentId,
+        source,
+        dedupeKey: `${dedupeKey}:rejected:${note}`,
+        providerStatus,
+        outcome: 'rejected',
+        note,
+        payload: payload ?? null,
+      })
       .onConflictDoNothing({ target: paymentEvents.dedupeKey })
       .returning({ id: paymentEvents.id });
     if (inserted.length === 0) return 'duplicate';

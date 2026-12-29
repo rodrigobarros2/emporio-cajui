@@ -120,7 +120,7 @@ export function buildApp(options: AppOptions): BuiltApp {
     logger,
     publicApiUrl: env.PUBLIC_API_URL,
     frontendUrl: env.FRONTEND_URL[0]!,
-    expectedAppId: gateway.name === 'pagsmile' ? env.PAGSMILE_APP_ID : undefined,
+    expectedAppId: env.PAGSMILE_APP_ID,
   });
   const auth = new AuthService(db, env.JWT_SECRET);
   const admin = new AdminService(db);
