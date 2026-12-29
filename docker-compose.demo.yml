@@ -1,0 +1,13 @@
+# Demonstração sem credenciais: gateway SIMULADA (mock) e valores fixos, só para
+# rodar na própria máquina. Não use estes valores em nenhum ambiente público.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build
+services:
+  api:
+    environment:
+      # A API recusa o mock em produção, que é o padrão da imagem.
+      NODE_ENV: development
+      PAYMENT_PROVIDER: mock
+      JWT_SECRET: demonstracao-local-sem-valor-de-segredo
+      ADMIN_EMAIL: admin@emporiocajui.test
+      ADMIN_PASSWORD: demonstracao

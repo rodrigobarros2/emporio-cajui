@@ -20,7 +20,11 @@ services:
   api:
     build: ./backend
     # Credenciais da gateway e demais variáveis vêm do backend/.env (fora do Git).
-    env_file: ./backend/.env
+    # Opcional só por causa da demonstração (docker-compose.demo.yml). Sem ele, a API
+    # para na subida dizendo quais variáveis faltam.
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
       # Dentro da rede do Compose o banco se chama "db".
       DATABASE_URL: postgres://cajui:cajui@db:5432/cajui
