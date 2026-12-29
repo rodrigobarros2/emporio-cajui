@@ -32,8 +32,10 @@ services:
         value: https://emporio-cajui.onrender.com
       - key: PUBLIC_API_URL
         value: https://emporio-cajui.onrender.com
+      # Cloudflare e os balanceadores do Render ficam na frente. Com menos, o limite de
+      # requisições contaria por proxy, e não por visitante.
       - key: TRUST_PROXY_HOPS
-        value: "1"
+        value: "3"
       # Mais espaçada que o padrão, para o banco conseguir suspender entre as rodadas.
       - key: RECONCILE_INTERVAL_SECONDS
         value: "600"
