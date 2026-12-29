@@ -1,38 +1,40 @@
-# Demonstração gratuita no Render
+# Publicação gratuita: Render e Neon
 
 ```
-Navegador ──HTTPS──► 1 contêiner (plano free)               PostgreSQL 16 (plano free)
-                     Express ─┬─ /            → loja        (sem acesso pela internet)
-                              └─ /api, /docs  → API ───────► ▲
-                                    └─ gateway simulada (mock), em memória
+Navegador ──HTTPS──► Render (plano free, 1 contêiner)       Neon (plano free)
+                     Express ─┬─ /            → loja        PostgreSQL
+                              └─ /api, /docs  → API ──TLS──► ▲
+                                    │
+                                    └─ PIX ───► Juntos Se Faz (staging)
 ```
-
-> **O pagamento aqui é simulado** e não chama nenhuma gateway. A integração com a Juntos Se Faz (staging) está no código e é o padrão ao [rodar com um token](../../README.md#como-rodar).
 
 | Arquivo | O que faz |
 | --- | --- |
-| [`render.yaml`](../../render.yaml) | Cria o banco e o serviço, liga um ao outro e gera as senhas. |
+| [`render.yaml`](../../render.yaml) | Descreve o serviço no Render: plano, região, variáveis e quais delas são segredo. |
 | [`Dockerfile`](../../Dockerfile) (raiz) | Junta loja e API em um contêiner só, porque dois serviços gastariam o dobro das horas grátis. |
 
-## Custo e limites
+## Custo
 
-Zero. Limites do [plano gratuito](https://render.com/docs/free), consultados em dezembro de 2026:
+Zero, sem cartão cadastrado. Os limites, consultados em dezembro de 2026:
 
-- O serviço dorme depois de 15 minutos sem visitas, e o acesso seguinte leva cerca de um minuto.
-- **O banco expira 30 dias depois de criado.** Para manter a loja por mais tempo, troque `DATABASE_URL` por um PostgreSQL de outro provedor, como o Neon.
-- Quando a API dorme, as cobranças simuladas em aberto se perdem e aparecem como expiradas. A pessoa gera um novo PIX no mesmo pedido. Pedidos já pagos ficam no banco.
+| Limite | O que acontece |
+| --- | --- |
+| [Render](https://render.com/docs/free): dorme depois de 15 minutos sem visitas | O primeiro acesso seguinte leva cerca de um minuto. |
+| [Neon](https://neon.com/pricing): 100 horas de computação por mês | O banco suspende sozinho quando fica ocioso. Por isso a checagem de saúde do Render usa `/health/live`, que não consulta o banco, e a reconciliação roda a cada 10 minutos. |
+
+O PostgreSQL gratuito do próprio Render expira em 30 dias, e por isso o banco fica no Neon.
 
 ## Publicar
 
-1. No [Render](https://dashboard.render.com), abra **New > Blueprint** e escolha este repositório.
-2. Clique em **Deploy Blueprint**. Não há valor para preencher: migrations, catálogo e administrador são criados quando o contêiner sobe.
+1. No [Neon](https://console.neon.tech), crie um projeto na região **AWS US East 2 (Ohio)**. Em **Connect**, desligue **Connection pooling** e copie a connection string.
+2. No [Render](https://dashboard.render.com), abra **New > Blueprint** e escolha este repositório.
+3. O Render pede dois valores: `DATABASE_URL` (a connection string do Neon) e `JUNTOSEFAZ_TOKEN` (token de staging). O segredo do JWT e a senha do painel são gerados por ele.
+4. Confirme. As migrations, o catálogo e o administrador são criados quando o contêiner sobe.
 
-A senha do painel fica no serviço, em **Environment > `ADMIN_PASSWORD`**. Se o endereço não for `emporio-cajui.onrender.com`, ajuste `FRONTEND_URL` e `PUBLIC_API_URL`.
-
-**Para usar a Juntos Se Faz (staging):** em **Environment**, crie `JUNTOSEFAZ_TOKEN` e mude `PAYMENT_PROVIDER` para `juntosefaz` e `NODE_ENV` para `production`. Faça a mesma mudança no `render.yaml`, ou a próxima sincronização volta ao modo simulado.
+A senha do painel fica em **Environment > `ADMIN_PASSWORD`**. Se o Render der um endereço diferente de `emporio-cajui.onrender.com`, ajuste `FRONTEND_URL` e `PUBLIC_API_URL`.
 
 ## Operar
 
 - **Atualizar:** cada commit na branch publicada entra no ar depois que a CI passa.
 - **Logs:** aba **Logs** do serviço.
-- **Encerrar:** apague o Blueprint, o serviço e o banco no Render.
+- **Encerrar:** apague o Blueprint e o serviço no Render, e o projeto no Neon.

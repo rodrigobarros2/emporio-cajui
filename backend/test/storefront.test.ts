@@ -45,4 +45,8 @@ describe('loja servida pela API (STOREFRONT_DIR)', () => {
     expect(missing.json().error.code).toBe('ROUTE_NOT_FOUND');
     expect((await get('/docs/json')).json().openapi).toBeDefined();
   });
+
+  it('/health/live responde sem consultar o banco', async () => {
+    expect((await get('/health/live')).json()).toEqual({ status: 'ok' });
+  });
 });
