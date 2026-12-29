@@ -140,7 +140,18 @@ export function buildApp(options: AppOptions): BuiltApp {
 
   // Vem primeiro: todo log emitido durante a requisição leva o mesmo requestId.
   app.use(requestContext);
-  app.use(pinoHttp({ logger }));
+  app.use(
+    pinoHttp({
+      logger,
+      // Só o necessário por requisição: headers completos poluem o log e podem trazer dados sensíveis.
+      serializers: {
+        req: (req: { method: string; url: string }) => ({ method: req.method, url: req.url }),
+        res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
+      },
+      // O health check roda a cada poucos segundos e não diz nada quando dá certo.
+      autoLogging: { ignore: (req) => req.url === '/health' },
+    }),
+  );
   app.use(
     helmet({
       // CSP relaxada apenas o necessário para a Swagger UI funcionar.
@@ -150,6 +161,8 @@ export function buildApp(options: AppOptions): BuiltApp {
           scriptSrc: ["'self'", "'unsafe-inline'"],
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:'],
+          // A API roda em HTTP no ambiente local; forçar HTTPS quebraria a Swagger UI no Safari.
+          upgradeInsecureRequests: null,
         },
       },
     }),
