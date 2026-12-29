@@ -180,14 +180,15 @@ function ProductCard({ product }: { product: Product }) {
 
   return (
     <article className="flex h-full flex-col overflow-hidden rounded-2xl border border-linha bg-white">
-      {/* "Rótulo" do produto: a cor de cada item faz o papel da foto. */}
-      <div
-        aria-hidden
-        className="grid h-36 place-items-center text-6xl"
-        style={{ backgroundColor: `${product.accentColor}2e`, borderBottom: `4px solid ${product.accentColor}` }}
-      >
-        {product.emoji}
-      </div>
+      {/* alt vazio: o nome do produto vem logo abaixo e já diz o que a imagem mostra. */}
+      <img
+        src={product.imageUrl}
+        alt=""
+        width={320}
+        height={200}
+        className="h-44 w-full object-contain p-2"
+        style={{ backgroundColor: `${product.accentColor}2e` }}
+      />
       <div className="flex flex-1 flex-col p-4">
         <p className="text-sm font-medium text-sombra">{product.category}</p>
         <h3 className="mt-0.5 text-xl font-bold leading-tight">{product.name}</h3>
@@ -215,8 +216,8 @@ function ProductGridSkeleton() {
   return (
     <div className="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 lg:grid-cols-4" aria-busy="true" aria-label="Carregando produtos">
       {Array.from({ length: PAGE_SIZE }, (_, index) => (
-        <div key={index} className="h-80 animate-pulse rounded-2xl border border-linha bg-white">
-          <div className="h-36 rounded-t-2xl bg-folha" />
+        <div key={index} className="h-88 animate-pulse rounded-2xl border border-linha bg-white">
+          <div className="h-44 rounded-t-2xl bg-folha" />
           <div className="space-y-3 p-4">
             <div className="h-4 w-1/3 rounded bg-folha" />
             <div className="h-6 w-3/4 rounded bg-folha" />

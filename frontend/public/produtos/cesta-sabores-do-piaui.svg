@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
+  <ellipse cx="160" cy="186" rx="108" ry="8" fill="#17231d" opacity=".12"/>
+  <path d="M82 112C82 12 238 12 238 112" fill="none" stroke="#a8763a" stroke-width="10"/><path d="M82 112C82 12 238 12 238 112" fill="none" stroke="#d3a562" stroke-width="4" stroke-dasharray="8 8"/>
+  <path d="M112 42h16v20c0 8 10 10 10 22v40h-36V84c0-12 10-14 10-22z" fill="#f0ad33"/><rect x="110" y="32" width="20" height="13" rx="3" fill="#17513c"/><path d="M102 90h36v20h-36z" fill="#fff8e6"/>
+  <path d="M146 84c0-6 4-8 8-8h34c4 0 8 2 8 8v36h-50z" fill="#cdb088"/><path d="M150 76c4-12 12-16 21-16s17 4 21 16z" fill="#f2cf62"/>
+  <path d="M200 88h28v32h-28z" fill="#98592b"/><path d="M200 88l8-8h26l-6 8z" fill="#b9793f"/>
+  <path d="M70 106h180l-18 70c-2 6-6 8-12 8H100c-6 0-10-2-12-8z" fill="#c8924f"/>
+  <g stroke="#a06c30" stroke-width="5" fill="none"><path d="M78 128h164M84 150h152M90 170h140"/></g><g stroke="#e4b976" stroke-width="7" stroke-dasharray="14 14"><path d="M80 118h162"/><path d="M96 139h134"/><path d="M92 160h138"/></g>
+  <rect x="64" y="100" width="192" height="13" rx="6" fill="#a8763a"/>
+</svg>

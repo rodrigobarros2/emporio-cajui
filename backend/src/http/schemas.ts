@@ -12,6 +12,7 @@ import type { AdminOrderDetail, AdminOrderSummary } from '../modules/admin/admin
 import { SIMULATED_OUTCOMES } from '../modules/payments/gateway/types.js';
 import { shortCode } from '../modules/payments/payments.service.js';
 import { isValidCpf, maskCpf, onlyDigits } from '../shared/cpf.js';
+import { hasNameAndSurname, isValidPhone } from '../shared/contact.js';
 
 // O Express entrega os headers em minúsculas; os esquemas de header seguem isso.
 
@@ -35,12 +36,13 @@ export const createOrderBodySchema = z.object({
       .trim()
       .min(3, 'Informe o nome completo')
       .max(120)
-      .refine((name) => name.split(/\s+/).length >= 2, 'Informe nome e sobrenome'),
+      .refine((name) => !/\d/.test(name), 'O nome não pode ter números')
+      .refine(hasNameAndSurname, 'Informe nome e sobrenome'),
     email: z.email('E-mail inválido').max(160).transform((email) => email.toLowerCase()),
     phone: z
       .string()
       .transform(onlyDigits)
-      .refine((digits) => digits.length === 10 || digits.length === 11, 'Telefone deve ter DDD + número'),
+      .refine(isValidPhone, 'Telefone inválido. Informe DDD e número'),
     document: z
       .string()
       .transform(onlyDigits)
@@ -104,7 +106,7 @@ export const productSchema = z.object({
   description: z.string(),
   category: z.string(),
   priceCents: z.number().int().describe('Preço em centavos'),
-  emoji: z.string(),
+  imageUrl: z.string().describe('Caminho da imagem, relativo ao endereço da loja'),
   accentColor: z.string(),
 });
 
@@ -131,6 +133,7 @@ export const paymentSchema = z.object({
   payUrl: z.string().nullable(),
   failureReason: z.string().nullable(),
   paidAt: z.string().nullable(),
+  expiresAt: z.string().describe('Até quando o PIX pode ser pago'),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -218,7 +221,7 @@ export function toProductDto(product: Product): z.infer<typeof productSchema> {
     description: product.description,
     category: product.category,
     priceCents: product.priceCents,
-    emoji: product.emoji,
+    imageUrl: product.imageUrl,
     accentColor: product.accentColor,
   };
 }
@@ -238,6 +241,7 @@ export function toPaymentDto(payment: Payment): z.infer<typeof paymentSchema> {
     payUrl: open ? payment.payUrl : null,
     failureReason: payment.failureReason,
     paidAt: payment.paidAt?.toISOString() ?? null,
+    expiresAt: payment.expiresAt.toISOString(),
     createdAt: payment.createdAt.toISOString(),
     updatedAt: payment.updatedAt.toISOString(),
   };

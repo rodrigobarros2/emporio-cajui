@@ -31,9 +31,7 @@ export function Layout() {
       <header className="sticky top-0 z-30 border-b-2 border-carnauba-escuro bg-carnauba text-white">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4">
           <Link to="/" className="flex items-center gap-2.5 rounded-md" aria-label="Empório Cajuí, página inicial">
-            <span aria-hidden className="grid size-9 place-items-center rounded-lg bg-cajuina text-xl">
-              🍾
-            </span>
+            <img src="/favicon.svg" alt="" className="size-9 rounded-lg ring-1 ring-white/30" />
             <span className="whitespace-nowrap font-display text-lg font-extrabold tracking-tight sm:text-xl">Empório Cajuí</span>
           </Link>
 
@@ -46,7 +44,7 @@ export function Layout() {
               type="button"
               onClick={() => setCartOpen(true)}
               className="relative inline-flex min-h-11 items-center gap-2 rounded-full bg-white px-4 font-semibold text-carnauba hover:bg-cajuina-claro"
-              aria-label={count === 0 ? 'Abrir carrinho, vazio' : `Abrir carrinho, ${count} ${count === 1 ? 'item' : 'itens'}`}
+              aria-label={count === 0 ? 'Carrinho, vazio' : `Carrinho, ${count} ${count === 1 ? 'item' : 'itens'}`}
             >
               <span aria-hidden>🛒</span>
               <span className="hidden sm:inline">Carrinho</span>

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
@@ -27,8 +27,10 @@ export interface PaymentsServiceDeps {
   publicApiUrl: string;
   /** Endereço da loja, para onde a pessoa volta depois de pagar fora do site. */
   frontendUrl: string;
-  /** app_id esperado nas notificações (quando a gateway real está em uso). */
+  /** app_id esperado nas notificações da Pagsmile, se configurado. */
   expectedAppId?: string;
+  /** Validade de cada cobrança PIX, em minutos. */
+  pixExpirationMinutes: number;
   now?: () => Date;
 }
 
@@ -56,6 +58,11 @@ const SYNC_THROTTLE_MS = 5_000;
 
 const MINUTE_MS = 60_000;
 /**
+ * Um PIX vencido só é encerrado depois de conferido na gateway. Se ela não
+ * responder, insistimos por este tempo além do vencimento e então encerramos.
+ */
+const EXPIRE_UNCHECKED_AFTER_MS = 60 * MINUTE_MS;
+/**
  * Ritmo da reconciliação automática: na primeira hora, quando quase todo PIX é
  * pago, confere a cada minuto; depois, a cada 30 minutos, até 3 dias.
  */
@@ -66,6 +73,9 @@ const RECONCILE = {
   maxAgeMs: 3 * 24 * 60 * MINUTE_MS,
   batchSize: 20,
 } as const;
+
+/** Encerramentos que partem da loja e que a gateway pode desconhecer. */
+const CLOSED_BY_US: readonly PaymentStatus[] = ['CANCELED', 'EXPIRED'];
 
 export class PaymentsService {
   private readonly db: Db;
@@ -132,6 +142,7 @@ export class PaymentsService {
           status: 'INITIATED',
           amountCents: locked.totalCents,
           outTradeNo,
+          expiresAt: new Date(this.now().getTime() + this.deps.pixExpirationMinutes * MINUTE_MS),
         });
         return locked;
       });
@@ -195,14 +206,17 @@ export class PaymentsService {
   /**
    * Consulta a gateway e alinha o estado local. É o caminho de reconciliação
    * quando o webhook não chega (ex.: API rodando em localhost).
+   *
+   * Também é aqui que um PIX vencido é encerrado, sempre depois da consulta:
+   * quem pagou no último minuto é aprovado, e não expirado.
    */
   async syncPayment(paymentId: string, options: { force?: boolean } = {}): Promise<Payment> {
     const payment = await this.getPayment(paymentId);
     // Cobrança criada por outra gateway (o provedor foi trocado): esta não a conhece.
-    if (payment.provider !== this.gateway.name) return payment;
-    // Pagamento cancelado localmente ainda é consultado: se o cliente pagou
-    // depois do cancelamento, precisamos ficar sabendo.
-    const worthChecking = isActive(payment.status) || payment.status === 'CANCELED';
+    if (payment.provider !== this.gateway.name) return this.expireIfOverdue(payment);
+    // Cobrança cancelada ou expirada aqui ainda é consultada: se o cliente pagou
+    // depois disso, precisamos ficar sabendo.
+    const worthChecking = isActive(payment.status) || CLOSED_BY_US.includes(payment.status);
     if (!worthChecking || payment.status === 'INITIATED') return payment;
 
     // Reserva a consulta em um único UPDATE, antes de chamar a gateway: de várias
@@ -217,7 +231,23 @@ export class PaymentsService {
       .returning({ id: payments.id });
     if (claimed.length === 0) return payment;
 
-    return this.applySnapshot(payment, await this.gateway.getCharge(payment), 'sync');
+    return this.expireIfOverdue(await this.applySnapshot(payment, await this.gateway.getCharge(payment), 'sync'));
+  }
+
+  private isOverdue(payment: Payment): boolean {
+    return payment.status === 'PENDING' && payment.expiresAt <= this.now();
+  }
+
+  /** Encerra a cobrança se ela venceu sem ser paga. O pedido continua aberto para um novo PIX. */
+  private async expireIfOverdue(payment: Payment): Promise<Payment> {
+    if (!this.isOverdue(payment)) return payment;
+    await this.changeStatus({
+      paymentId: payment.id,
+      target: 'EXPIRED',
+      source: 'system',
+      dedupeKey: `system:${payment.id}:expired`,
+    });
+    return this.getPayment(payment.id);
   }
 
   /**
@@ -230,6 +260,7 @@ export class PaymentsService {
       throw conflict('SIMULATION_UNAVAILABLE', 'Este pagamento foi criado em outra gateway e não pode ser simulado agora.');
     }
     if (payment.status !== 'PENDING') return payment;
+    if (this.isOverdue(payment)) return this.expireIfOverdue(payment);
     return this.applySnapshot(payment, await this.gateway.simulate(payment, outcome), 'simulation');
   }
 
@@ -261,8 +292,8 @@ export class PaymentsService {
    * Reconciliação automática, chamada de tempos em tempos (ver reconciler.ts).
    * Cobre quem pagou e fechou a página quando o webhook também não chegou.
    *
-   * Cobranças canceladas aqui continuam sendo conferidas: a gateway não sabe do
-   * cancelamento e o PIX ainda pode ser pago.
+   * Também encerra os PIX vencidos. Cobranças canceladas ou expiradas aqui
+   * continuam sendo conferidas: a gateway não sabe disso e o PIX ainda pode ser pago.
    */
   async reconcile(): Promise<{ checked: number; failed: number }> {
     const now = this.now().getTime();
@@ -276,6 +307,16 @@ export class PaymentsService {
     for (const payment of abandoned) await this.markAbandoned(payment);
 
     const notCheckedFor = (ms: number) => or(isNull(payments.lastSyncedAt), lt(payments.lastSyncedAt, ago(ms)));
+    const oldestCheckFirst = [sql`${payments.lastSyncedAt} asc nulls first`, asc(payments.createdAt)];
+
+    const overdue = await this.db
+      .select()
+      .from(payments)
+      .where(and(eq(payments.status, 'PENDING'), lte(payments.expiresAt, new Date(now)), notCheckedFor(SYNC_THROTTLE_MS)))
+      .orderBy(...oldestCheckFirst)
+      .limit(RECONCILE.batchSize);
+    for (const payment of overdue) await this.closeOverdue(payment);
+
     const due = await this.db
       .select({ id: payments.id })
       .from(payments)
@@ -283,7 +324,10 @@ export class PaymentsService {
         and(
           eq(payments.provider, this.gateway.name),
           isNotNull(payments.providerTradeNo),
-          or(eq(payments.status, 'PENDING'), and(eq(payments.status, 'CANCELED'), eq(payments.needsReview, false))),
+          or(
+            and(eq(payments.status, 'PENDING'), gt(payments.expiresAt, new Date(now))),
+            and(inArray(payments.status, [...CLOSED_BY_US]), eq(payments.needsReview, false)),
+          ),
           gt(payments.createdAt, ago(RECONCILE.maxAgeMs)),
           or(
             and(gt(payments.createdAt, ago(RECONCILE.recentAgeMs)), notCheckedFor(RECONCILE.recentEveryMs)),
@@ -291,7 +335,7 @@ export class PaymentsService {
           ),
         ),
       )
-      .orderBy(sql`${payments.lastSyncedAt} asc nulls first`, asc(payments.createdAt))
+      .orderBy(...oldestCheckFirst)
       .limit(RECONCILE.batchSize);
 
     let failed = 0;
@@ -322,7 +366,6 @@ export class PaymentsService {
       return 'unknown-payment';
     }
 
-    const isRefundEvent = Boolean(notification.out_request_no);
     const dedupeKey = `webhook:${notification.trade_no}:${notification.trade_status}:${notification.out_request_no ?? ''}`;
     const reject = (note: string) =>
       this.rejectEvent(payment.id, 'webhook', dedupeKey, notification.trade_status, toAuditPayload(notification), note);
@@ -337,8 +380,11 @@ export class PaymentsService {
       return reject('trade_no não corresponde à cobrança registrada');
     }
 
-    const target = mapPagsmileStatus(notification.trade_status);
-    if (target === 'SUCCEEDED' && !isRefundEvent) {
+    // `out_request_no` só vem em avisos de estorno: um aviso desses pode estornar,
+    // mas nunca aprovar, recusar ou cancelar a cobrança original.
+    const mapped = mapPagsmileStatus(notification.trade_status);
+    const target = notification.out_request_no && mapped !== 'REFUNDED' ? null : mapped;
+    if (target === 'SUCCEEDED') {
       // Sem valor, ou com valor diferente do pedido, não aprovamos.
       const amountCents = notification.amount === undefined ? null : decimalStringToCents(notification.amount);
       if (amountCents !== payment.amountCents) {
@@ -426,7 +472,13 @@ export class PaymentsService {
 
   /** Devolve a cobrança em aberto se ela puder ser reutilizada; null se for preciso criar outra. */
   private async resumeActivePayment(active: Payment): Promise<Payment | null> {
-    if (active.status === 'PENDING') return active;
+    if (active.status === 'PENDING') {
+      if (!this.isOverdue(active)) return active;
+      // Venceu: confere uma última vez e libera um PIX novo. Se ela acabou de ser
+      // paga, a criação da nova cobrança é barrada, porque o pedido já está pago.
+      const closed = await this.closeOverdue(active);
+      return closed.status === 'PENDING' ? closed : null;
+    }
 
     // INITIATED: uma tentativa anterior não terminou de falar com a gateway.
     const age = this.now().getTime() - active.createdAt.getTime();
@@ -435,6 +487,20 @@ export class PaymentsService {
     }
     await this.markAbandoned(active);
     return null;
+  }
+
+  /**
+   * Confere na gateway um PIX vencido e o encerra. Com a gateway fora do ar, ele
+   * segue pendente por um tempo, para não expirar algo que já foi pago.
+   */
+  private async closeOverdue(payment: Payment): Promise<Payment> {
+    try {
+      return await this.syncPayment(payment.id, { force: true });
+    } catch (error) {
+      this.logger.warn({ err: error, paymentId: payment.id }, 'não foi possível conferir o PIX vencido na gateway');
+      const waited = this.now().getTime() - payment.expiresAt.getTime();
+      return waited >= EXPIRE_UNCHECKED_AFTER_MS ? this.expireIfOverdue(payment) : payment;
+    }
   }
 
   private markAbandoned(payment: Payment): Promise<ChangeOutcome> {
@@ -540,7 +606,11 @@ export class PaymentsService {
     return finish('applied');
   }
 
-  /** Registra um evento recusado e marca o pagamento para revisão. */
+  /**
+   * Registra um evento recusado e marca o pagamento para revisão. O motivo entra
+   * na chave: assim um aviso com dados errados não ocupa o lugar do aviso
+   * correto, que seria descartado como repetido.
+   */
   private async rejectEvent(
     paymentId: string,
     source: EventSource,
@@ -551,7 +621,15 @@ export class PaymentsService {
   ): Promise<ChangeOutcome> {
     const inserted = await this.db
       .insert(paymentEvents)
-      .values({ paymentId, source, dedupeKey, providerStatus, outcome: 'rejected', note, payload: payload ?? null })
+      .values({
+        paymentId,
+        source,
+        dedupeKey: `${dedupeKey}:rejected:${note}`,
+        providerStatus,
+        outcome: 'rejected',
+        note,
+        payload: payload ?? null,
+      })
       .onConflictDoNothing({ target: paymentEvents.dedupeKey })
       .returning({ id: paymentEvents.id });
     if (inserted.length === 0) return 'duplicate';

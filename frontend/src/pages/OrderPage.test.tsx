@@ -53,6 +53,21 @@ describe('tela do pedido', () => {
     await waitFor(() => expect(document.title).toContain('Pagamento aprovado'));
   });
 
+  it('mostra até quando o PIX vale e quanto tempo falta', async () => {
+    const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    mockApi({ [orderRoute]: { body: makeOrder({ payment: makePayment({ expiresAt }) }) } });
+    renderApp(path);
+    expect(await screen.findByRole('timer')).toHaveTextContent(/Pague até \d{2}:\d{2}\. Faltam (10:00|9:5\d)/);
+  });
+
+  it('PIX vencido: avisa que está conferindo e espera a API encerrar', async () => {
+    const expiresAt = new Date(Date.now() - 1000).toISOString();
+    const api = mockApi({ [orderRoute]: { body: makeOrder({ payment: makePayment({ expiresAt }) }) } });
+    renderApp(path);
+    expect(await screen.findByRole('timer')).toHaveTextContent('O prazo terminou');
+    expect(api.count(payRoute)).toBe(0);
+  });
+
   it('gateway fora do ar: explica que nada foi cobrado e permite tentar de novo', async () => {
     mockApi({ [orderRoute]: { body: base }, [payRoute]: apiError(502, 'PAYMENT_GATEWAY_ERROR', 'A gateway demorou demais.') });
     renderApp(path);

@@ -216,6 +216,33 @@ describe('início do pagamento', () => {
   });
 });
 
+describe('dados de quem compra', () => {
+  const send = async (changes: Partial<typeof validCustomer>) => {
+    const [product] = await listProducts(ctx.app);
+    return ctx.app.inject({
+      method: 'POST',
+      url: '/api/orders',
+      payload: { customer: { ...validCustomer, ...changes }, items: [{ productId: product!.id, quantity: 1 }] },
+    });
+  };
+
+  it.each(['00000000000', '(20) 99999-1234', '(89) 89999-1234', '(89) 9999-1234', '8999'])('recusa o telefone %s', async (phone) => {
+    const response = await send({ phone });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.details[0].field).toBe('customer.phone');
+  });
+
+  it.each(['1 2', 'Maria', 'Maria 123', 'Maria -'])('recusa o nome "%s"', async (name) => {
+    const response = await send({ name });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.details[0].field).toBe('customer.name');
+  });
+
+  it('aceita telefone fixo e nome com acento, apóstrofo e hífen', async () => {
+    expect((await send({ phone: '(86) 3221-1234', name: "Antônia D'Ávila-Sá" })).statusCode).toBe(201);
+  });
+});
+
 describe('webhook da gateway', () => {
   it('aprova o pagamento e marca o pedido como pago', async () => {
     const { order, payment, row } = await orderWithPendingPayment();
@@ -282,6 +309,25 @@ describe('webhook da gateway', () => {
     expect(flagged!.needsReview).toBe(true);
   });
 
+  it('aviso de estorno nunca aprova um pagamento, qualquer que seja o valor', async () => {
+    const { order, payment, row } = await orderWithPendingPayment();
+    const refundNotice = { ...successNotification(row), out_request_no: 'refund-1' };
+    await sendWebhook(ctx.app, { ...refundNotice, amount: '0.01' });
+    await sendWebhook(ctx.app, { ...refundNotice, out_request_no: 'refund-2' });
+
+    expect((await getPayment(payment.id)).status).toBe('PENDING');
+    expect((await getOrder(order.id)).status).toBe('AWAITING_PAYMENT');
+  });
+
+  it('aviso com valor errado não impede o aviso correto que chega depois', async () => {
+    const { order, row } = await orderWithPendingPayment();
+    await sendWebhook(ctx.app, { ...successNotification(row), amount: '0.01' });
+    expect((await getOrder(order.id)).status).toBe('AWAITING_PAYMENT');
+
+    await sendWebhook(ctx.app, successNotification(row));
+    expect((await getOrder(order.id)).status).toBe('PAID');
+  });
+
   it('não aprova sem valor, com app_id de outra loja ou com trade_no diferente', async () => {
     const { payment, row } = await orderWithPendingPayment();
     const base = successNotification(row);
@@ -292,6 +338,8 @@ describe('webhook da gateway', () => {
     await sendWebhook(ctx.app, { ...base, trade_no: 'OUTRA-COBRANCA' });
 
     expect((await getPayment(payment.id)).status).toBe('PENDING');
+    const events = await ctx.db.select().from(paymentEvents).where(eq(paymentEvents.paymentId, payment.id));
+    expect(events.filter((event) => event.outcome === 'rejected')).toHaveLength(3);
   });
 
   it('notificação repetida é processada uma única vez', async () => {

@@ -11,7 +11,7 @@ export const seedProducts: NewProduct[] = [
       'Suco de caju clarificado e cozido na garrafa, sem açúcar e sem álcool. Patrimônio cultural do Piauí.',
     category: 'Bebidas',
     priceCents: 1490,
-    emoji: '🍾',
+    imageUrl: '/produtos/cajuina-cristalina-500ml.svg',
     accentColor: '#E8A33D',
   },
   {
@@ -20,7 +20,7 @@ export const seedProducts: NewProduct[] = [
     description: 'Castanhas inteiras, torradas e levemente salgadas, embaladas a vácuo.',
     category: 'Castanhas',
     priceCents: 3290,
-    emoji: '🥜',
+    imageUrl: '/produtos/castanha-de-caju-torrada-250g.svg',
     accentColor: '#C98A4B',
   },
   {
@@ -29,7 +29,7 @@ export const seedProducts: NewProduct[] = [
     description: 'Doce em barra feito da polpa do buriti, na tradicional caixinha de talo da palmeira.',
     category: 'Doces',
     priceCents: 2190,
-    emoji: '🍯',
+    imageUrl: '/produtos/doce-de-buriti-400g.svg',
     accentColor: '#D9772B',
   },
   {
@@ -38,7 +38,7 @@ export const seedProducts: NewProduct[] = [
     description: 'Rapadura macia, batida no tacho de cobre e misturada com coco fresco ralado.',
     category: 'Doces',
     priceCents: 1290,
-    emoji: '🥥',
+    imageUrl: '/produtos/rapadura-batida-com-coco-300g.svg',
     accentColor: '#8C5A2B',
   },
   {
@@ -47,7 +47,7 @@ export const seedProducts: NewProduct[] = [
     description: 'Mel de abelha nativa sem ferrão, mais fluido e levemente ácido. Produção de pequenos meliponicultores.',
     category: 'Mel',
     priceCents: 5490,
-    emoji: '🐝',
+    imageUrl: '/produtos/mel-de-abelha-jandaira-250g.svg',
     accentColor: '#E0B437',
   },
   {
@@ -56,7 +56,7 @@ export const seedProducts: NewProduct[] = [
     description: 'Carne de sol pilada com farinha de mandioca e cebola roxa, pronta para servir.',
     category: 'Salgados',
     priceCents: 3890,
-    emoji: '🥩',
+    imageUrl: '/produtos/pacoca-de-carne-de-sol-300g.svg',
     accentColor: '#A8452F',
   },
   {
@@ -65,7 +65,7 @@ export const seedProducts: NewProduct[] = [
     description: 'Farinha amarela, torrada em forno de barro, crocante e de sabor levemente azedo.',
     category: 'Mercearia',
     priceCents: 1690,
-    emoji: '🌾',
+    imageUrl: '/produtos/farinha-de-mandioca-dagua-1kg.svg',
     accentColor: '#D8B25A',
   },
   {
@@ -74,7 +74,7 @@ export const seedProducts: NewProduct[] = [
     description: 'Licor artesanal curtido por seis meses. Venda permitida apenas para maiores de 18 anos.',
     category: 'Bebidas',
     priceCents: 4590,
-    emoji: '🍷',
+    imageUrl: '/produtos/licor-de-jenipapo-375ml.svg',
     accentColor: '#6E4A7E',
   },
   {
@@ -83,7 +83,7 @@ export const seedProducts: NewProduct[] = [
     description: 'Cajuína, castanha, doce de buriti, rapadura e farinha em uma cesta de palha de carnaúba.',
     category: 'Cestas',
     priceCents: 11990,
-    emoji: '🧺',
+    imageUrl: '/produtos/cesta-sabores-do-piaui.svg',
     accentColor: '#5C8A4E',
   },
 ];

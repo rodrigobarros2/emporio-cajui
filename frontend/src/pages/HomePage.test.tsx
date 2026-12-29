@@ -14,7 +14,7 @@ describe('vitrine', () => {
     const add = await screen.findByRole('button', { name: `Adicionar ${cajuina.name} ao carrinho` });
     await user.click(add);
     await user.click(add);
-    await user.click(screen.getByRole('button', { name: 'Abrir carrinho, 2 itens' }));
+    await user.click(screen.getByRole('button', { name: 'Carrinho, 2 itens' }));
     const cart = screen.getByRole('dialog', { name: 'Seu carrinho' });
     expect(within(cart).getAllByText(/R\$\s29,80/).length).toBeGreaterThan(0);
 

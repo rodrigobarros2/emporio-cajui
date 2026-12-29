@@ -6,6 +6,8 @@ import { startReconciler } from '../src/modules/payments/reconciler.js';
 import { createOrder, createTestContext, startPayment, type TestContext } from './helpers.js';
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+/** Cobrança que venceu há tantos minutos (validade de 30). */
+const overdue = (minutes: number) => ({ createdAt: minutesAgo(minutes + 30), expiresAt: minutesAgo(minutes) });
 
 describe('reconciliação automática', () => {
   let ctx: TestContext;
@@ -52,6 +54,57 @@ describe('reconciliação automática', () => {
     await ctx.payments.reconcile();
     expect(await orderStatus(orderId)).toBe('CANCELED');
     expect((await read(payment.id)).needsReview).toBe(true);
+  });
+
+  it('expira o PIX vencido e libera um novo para o mesmo pedido', async () => {
+    const { orderId, payment } = await pendingPayment(overdue(1));
+    await ctx.payments.reconcile();
+    expect((await read(payment.id)).status).toBe('EXPIRED');
+    expect(await orderStatus(orderId)).toBe('AWAITING_PAYMENT');
+
+    const retry = await startPayment(ctx.app, orderId);
+    expect(retry.statusCode).toBe(201);
+    expect(new Date(retry.json().expiresAt).getTime()).toBeGreaterThan(Date.now() + 29 * 60_000);
+  });
+
+  it('não devolve um PIX vencido a quem pede para pagar, mesmo antes da reconciliação', async () => {
+    const { orderId, payment } = await pendingPayment(overdue(1));
+    const retry = await startPayment(ctx.app, orderId);
+    expect(retry.statusCode).toBe(201);
+    expect(retry.json().id).not.toBe(payment.id);
+    expect((await read(payment.id)).status).toBe('EXPIRED');
+  });
+
+  it('PIX pago no último minuto é aprovado, e não expirado', async () => {
+    const { orderId, payment } = await pendingPayment(overdue(1));
+    ctx.gateway.setStatus(payment.outTradeNo, 'SUCCESS');
+    expect((await startPayment(ctx.app, orderId)).statusCode).toBe(409);
+    expect(await orderStatus(orderId)).toBe('PAID');
+  });
+
+  it('pagamento de um PIX já expirado não reabre o pedido e fica marcado para revisão', async () => {
+    const { orderId, payment } = await pendingPayment(overdue(1));
+    await ctx.payments.reconcile();
+    ctx.gateway.setStatus(payment.outTradeNo, 'SUCCESS');
+    await ctx.db.update(payments).set({ lastSyncedAt: minutesAgo(2) }).where(eq(payments.id, payment.id));
+
+    await ctx.payments.reconcile();
+    expect(await orderStatus(orderId)).toBe('AWAITING_PAYMENT');
+    expect(await read(payment.id)).toMatchObject({ status: 'EXPIRED', needsReview: true });
+  });
+
+  it('com a gateway fora do ar, espera antes de expirar, mas não para sempre', async () => {
+    const recent = await pendingPayment(overdue(5));
+    const old = await pendingPayment(overdue(61));
+    vi.spyOn(ctx.gateway, 'getCharge').mockRejectedValue(new Error('fora do ar'));
+    await ctx.payments.reconcile();
+    expect((await read(recent.payment.id)).status).toBe('PENDING');
+    expect((await read(old.payment.id)).status).toBe('EXPIRED');
+  });
+
+  it('não simula aprovação de um PIX vencido', async () => {
+    const { payment } = await pendingPayment(overdue(1));
+    expect((await ctx.payments.simulatePayment(payment.id, 'SUCCESS')).status).toBe('EXPIRED');
   });
 
   it('encerra cobrança que nunca terminou de ser criada, liberando nova tentativa', async () => {

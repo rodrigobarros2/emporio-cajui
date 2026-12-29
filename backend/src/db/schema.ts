@@ -48,7 +48,8 @@ export const products = pgTable(
     category: text('category').notNull(),
     /** Valores monetários sempre em centavos (inteiro), nunca float. */
     priceCents: integer('price_cents').notNull(),
-    emoji: text('emoji').notNull(),
+    /** Caminho da ilustração, servida pela loja (frontend/public/produtos). */
+    imageUrl: text('image_url').notNull(),
     accentColor: text('accent_color').notNull(),
     active: boolean('active').notNull().default(true),
     ...timestamps,
@@ -130,6 +131,8 @@ export const payments = pgTable(
     /** Marcado quando a gateway relata algo que contradiz o estado local (ex.: pago após cancelado). */
     needsReview: boolean('needs_review').notNull().default(false),
     paidAt: timestamp('paid_at', { withTimezone: true }),
+    /** Até quando o PIX pode ser pago. Depois disso a cobrança vira EXPIRED. */
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
     ...timestamps,
   },
@@ -137,6 +140,7 @@ export const payments = pgTable(
     uniqueIndex('payments_out_trade_no_unique').on(table.outTradeNo),
     index('payments_order_idx').on(table.orderId),
     index('payments_status_idx').on(table.status),
+    check('payments_expires_after_creation', sql`${table.expiresAt} > ${table.createdAt}`),
     check('payments_amount_positive', sql`${table.amountCents} > 0`),
     // Garante no banco que um pedido nunca tenha duas cobranças em aberto,
     // mesmo com duas requisições simultâneas.

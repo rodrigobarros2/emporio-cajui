@@ -2,7 +2,7 @@
   "name": "emporio-cajui-api",
   "version": "1.0.0",
   "private": true,
-  "description": "API REST do Empório Cajuí: produtos, pedidos e pagamentos PIX via Pagsmile (sandbox)",
+  "description": "API REST do Empório Cajuí: produtos, pedidos e pagamentos PIX pela Juntos Se Faz (staging)",
   "type": "module",
   "engines": {
     "node": ">=20"

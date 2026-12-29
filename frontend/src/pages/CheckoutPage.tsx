@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { ErrorNotice, Spinner } from '../components/Feedback';
 import { ApiError, api, errorMessage, type CreateOrderInput, type Product } from '../lib/api';
 import { reconcileCart, useCart, type CartChange } from '../lib/cart';
-import { formatMoney, isValidCpf, maskCpf, maskPhone, onlyDigits } from '../lib/format';
+import { formatMoney, hasNameAndSurname, isValidCpf, isValidPhone, maskCpf, maskPhone } from '../lib/format';
 import { rememberOrder } from '../lib/order-history';
 import { usePageTitle } from '../lib/page-title';
 
@@ -18,9 +18,10 @@ const checkoutSchema = z.object({
     .trim()
     .min(3, 'Informe seu nome completo')
     .max(120, 'Nome muito longo')
-    .refine((name) => name.split(/\s+/).length >= 2, 'Informe nome e sobrenome'),
+    .refine((name) => !/\d/.test(name), 'O nome não pode ter números')
+    .refine(hasNameAndSurname, 'Informe nome e sobrenome'),
   email: z.email('Informe um e-mail válido, como nome@exemplo.com'),
-  phone: z.string().refine((phone) => [10, 11].includes(onlyDigits(phone).length), 'Informe o telefone com DDD'),
+  phone: z.string().refine(isValidPhone, 'Telefone inválido. Informe DDD e número'),
   document: z.string().refine(isValidCpf, 'CPF inválido. Confira os números'),
 });
 
@@ -34,6 +35,13 @@ const API_FIELDS: Record<string, FieldName> = {
   'customer.phone': 'phone',
   'customer.document': 'document',
 };
+
+/**
+ * `crypto.randomUUID()` só existe em HTTPS ou localhost; `getRandomValues` funciona
+ * também em http://<ip>, como ao abrir a loja pelo celular na rede local.
+ */
+const newIdempotencyKey = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 /** Dados atuais de cada produto; null quando ele saiu do catálogo. */
 async function fetchCurrentProducts(ids: string[]): Promise<Map<string, Product | null>> {
@@ -60,7 +68,7 @@ export function CheckoutPage() {
   const attempt = useRef({ content: '', key: '' });
   const idempotencyKeyFor = (input: CreateOrderInput) => {
     const content = JSON.stringify(input);
-    if (attempt.current.content !== content) attempt.current = { content, key: crypto.randomUUID() };
+    if (attempt.current.content !== content) attempt.current = { content, key: newIdempotencyKey() };
     return attempt.current.key;
   };
 
@@ -164,7 +172,7 @@ export function CheckoutPage() {
           <fieldset disabled={submitting} className="space-y-5 rounded-2xl border border-linha bg-white p-5 sm:p-6">
             <legend className="sr-only">Seus dados</legend>
             <h2 className="text-2xl font-bold">Seus dados</h2>
-            <p className="-mt-3 text-sm text-sombra">Usamos esses dados para gerar a cobrança PIX no seu nome.</p>
+            <p className="-mt-3 text-sm text-sombra">Usamos esses dados para identificar o seu pedido.</p>
 
             <Field label="Nome completo" id="name" error={errors.name?.message}>
               <input id="name" autoComplete="name" className="campo" {...fieldProps('name', errors)} {...register('name')} />
