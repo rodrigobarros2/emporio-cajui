@@ -14,7 +14,7 @@ export interface Product {
   description: string;
   category: string;
   priceCents: number;
-  emoji: string;
+  imageUrl: string;
   accentColor: string;
 }
 

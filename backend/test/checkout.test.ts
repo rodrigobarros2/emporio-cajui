@@ -216,6 +216,33 @@ describe('início do pagamento', () => {
   });
 });
 
+describe('dados de quem compra', () => {
+  const send = async (changes: Partial<typeof validCustomer>) => {
+    const [product] = await listProducts(ctx.app);
+    return ctx.app.inject({
+      method: 'POST',
+      url: '/api/orders',
+      payload: { customer: { ...validCustomer, ...changes }, items: [{ productId: product!.id, quantity: 1 }] },
+    });
+  };
+
+  it.each(['00000000000', '(20) 99999-1234', '(89) 89999-1234', '(89) 9999-1234', '8999'])('recusa o telefone %s', async (phone) => {
+    const response = await send({ phone });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.details[0].field).toBe('customer.phone');
+  });
+
+  it.each(['1 2', 'Maria', 'Maria 123', 'Maria -'])('recusa o nome "%s"', async (name) => {
+    const response = await send({ name });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.details[0].field).toBe('customer.name');
+  });
+
+  it('aceita telefone fixo e nome com acento, apóstrofo e hífen', async () => {
+    expect((await send({ phone: '(86) 3221-1234', name: "Antônia D'Ávila-Sá" })).statusCode).toBe(201);
+  });
+});
+
 describe('webhook da gateway', () => {
   it('aprova o pagamento e marca o pedido como pago', async () => {
     const { order, payment, row } = await orderWithPendingPayment();

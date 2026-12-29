@@ -65,13 +65,12 @@ export function CartDrawer({ open, onClose }: Props) {
             <ul className="flex-1 divide-y divide-linha overflow-y-auto px-5">
               {lines.map(({ product, quantity }) => (
                 <li key={product.id} className="flex gap-3 py-4">
-                  <span
-                    aria-hidden
-                    className="grid size-14 shrink-0 place-items-center rounded-lg text-2xl"
-                    style={{ backgroundColor: `${product.accentColor}33` }}
-                  >
-                    {product.emoji}
-                  </span>
+                  <img
+                    src={product.imageUrl}
+                    alt=""
+                    className="size-16 shrink-0 rounded-lg object-contain p-1"
+                    style={{ backgroundColor: `${product.accentColor}2e` }}
+                  />
                   <div className="min-w-0 flex-1">
                     <p className="font-semibold leading-snug">{product.name}</p>
                     <p className="text-sm text-sombra">{formatMoney(product.priceCents)} cada</p>

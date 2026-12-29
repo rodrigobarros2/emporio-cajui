@@ -207,8 +207,9 @@ function OrdersPanel({ token, onSessionExpired }: { token: string; onSessionExpi
           </p>
         ) : (
           <>
-            <div className="overflow-x-auto rounded-2xl border border-linha bg-white">
-              <table className="w-full min-w-[42rem] text-left">
+            {/* No celular cada pedido vira um cartão; ver .tabela-pedidos em styles.css. */}
+            <div className="overflow-hidden rounded-2xl border border-linha bg-white">
+              <table className="tabela-pedidos w-full text-left">
                 <thead className="border-b border-linha bg-folha text-sm">
                   <tr>
                     <th scope="col" className="px-4 py-3 font-semibold">Pedido</th>
@@ -232,11 +233,11 @@ function OrdersPanel({ token, onSessionExpired }: { token: string; onSessionExpi
                       <td className="px-4 py-3">
                         {order.customerName}
                         <br />
-                        <span className="text-sm text-sombra">{order.customerEmail}</span>
+                        <span className="break-all text-sm text-sombra">{order.customerEmail}</span>
                       </td>
-                      <td className="px-4 py-3 font-semibold">{formatMoney(order.totalCents)}</td>
-                      <td className="px-4 py-3">{ORDER_STATUS[order.status]}</td>
-                      <td className="px-4 py-3">
+                      <td data-rotulo="Total" className="px-4 py-3 font-semibold">{formatMoney(order.totalCents)}</td>
+                      <td data-rotulo="Status" className="px-4 py-3">{ORDER_STATUS[order.status]}</td>
+                      <td data-rotulo="Pagamento" className="px-4 py-3">
                         {order.paymentStatus ? PAYMENT_STATUS[order.paymentStatus] : 'Sem tentativa'}
                         {order.needsReview && (
                           <span className="ml-2 inline-block rounded-full bg-caju-claro px-2 py-0.5 text-sm font-semibold text-caju">
@@ -244,7 +245,7 @@ function OrdersPanel({ token, onSessionExpired }: { token: string; onSessionExpi
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 md:text-right">
                         <button
                           type="button"
                           className="btn-texto"
@@ -316,7 +317,7 @@ function OrderDetail({ token, orderId }: { token: string; orderId: string }) {
       <h3 id="titulo-detalhe" className="text-xl font-bold">
         Pedido {order.code}
       </h3>
-      <p className="mt-1 text-sm text-sombra">
+      <p className="mt-1 break-words text-sm text-sombra">
         {order.customer.name}, CPF {order.customer.document}, {order.customer.email}
       </p>
 

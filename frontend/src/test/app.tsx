@@ -13,7 +13,7 @@ export const cajuina: Product = {
   description: 'Suco de caju clarificado',
   category: 'Bebidas',
   priceCents: 1490,
-  emoji: '🍾',
+  imageUrl: '/produtos/cajuina-cristalina-500ml.svg',
   accentColor: '#F5A90F',
 };
 

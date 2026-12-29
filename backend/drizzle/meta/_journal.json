@@ -29,6 +29,13 @@
       "when": 1798508045000,
       "tag": "0003_pix_expiration",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798508257043,
+      "tag": "0004_product_images",
+      "breakpoints": true
     }
   ]
 }

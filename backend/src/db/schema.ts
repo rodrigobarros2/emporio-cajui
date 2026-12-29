@@ -48,7 +48,8 @@ export const products = pgTable(
     category: text('category').notNull(),
     /** Valores monetários sempre em centavos (inteiro), nunca float. */
     priceCents: integer('price_cents').notNull(),
-    emoji: text('emoji').notNull(),
+    /** Caminho da ilustração, servida pela loja (frontend/public/produtos). */
+    imageUrl: text('image_url').notNull(),
     accentColor: text('accent_color').notNull(),
     active: boolean('active').notNull().default(true),
     ...timestamps,

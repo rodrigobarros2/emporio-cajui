@@ -38,6 +38,14 @@ export function isValidCpf(value: string): boolean {
   return checkDigit(d, 9) === Number(d[9]) && checkDigit(d, 10) === Number(d[10]);
 }
 
+/** Mesma regra do backend: ao menos duas palavras com letras. */
+export const hasNameAndSurname = (name: string): boolean =>
+  name.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length >= 2;
+
+/** Mesma regra do backend: DDD em uso + celular (9 dígitos, começa com 9) ou fixo (8 dígitos). */
+export const isValidPhone = (value: string): boolean =>
+  /^(1[1-9]|2[12478]|3[1-578]|4[1-9]|5[1345]|6[1-9]|7[134579]|8[1-9]|9[1-9])(9\d{8}|[2-5]\d{7})$/.test(onlyDigits(value));
+
 /** 125000 ms -> "2:05" */
 export function formatCountdown(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000));

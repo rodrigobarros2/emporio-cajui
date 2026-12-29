@@ -84,6 +84,33 @@
   }
 }
 
+/*
+ * Tabela de pedidos do painel: em telas estreitas cada linha vira um cartão, com
+ * o nome da coluna ao lado do valor, em vez de rolar para o lado.
+ */
+@media (width < 48rem) {
+  .tabela-pedidos,
+  .tabela-pedidos tbody,
+  .tabela-pedidos tr,
+  .tabela-pedidos td {
+    display: block;
+  }
+  .tabela-pedidos thead {
+    display: none;
+  }
+  .tabela-pedidos tr {
+    padding: 0.75rem 1rem;
+  }
+  .tabela-pedidos td {
+    padding: 0.25rem 0;
+  }
+  .tabela-pedidos td[data-rotulo]::before {
+    content: attr(data-rotulo) ': ';
+    font-weight: 400;
+    color: var(--color-sombra);
+  }
+}
+
 /* Borda serrilhada do comprovante (tela do pedido). */
 .comprovante {
   --dente: 12px;
