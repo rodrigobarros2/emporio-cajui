@@ -185,7 +185,7 @@ export const api = {
   },
   adminGetOrder: (token: string, id: string) =>
     request<AdminOrderDetail>(`/api/admin/orders/${id}`, { headers: bearer(token) }),
-  /** Só existe quando o backend roda com PAYMENT_PROVIDER=mock. */
+  /** Só existe quando o backend usa uma gateway de testes cujo PIX não pode ser pago. */
   simulatePayment: (paymentId: string, outcome: 'SUCCESS' | 'REFUSED' | 'EXPIRED') =>
     post<Payment>(`/api/dev/payments/${paymentId}/simulate`, { outcome }),
 };

@@ -57,13 +57,13 @@ export const SIMULATED_OUTCOMES = ['SUCCESS', 'REFUSED', 'EXPIRED', 'CANCEL'] as
 export type SimulatedOutcome = (typeof SIMULATED_OUTCOMES)[number];
 
 export interface PaymentGateway {
-  readonly name: 'pagsmile' | 'mock';
+  readonly name: 'pagsmile' | 'juntosefaz' | 'mock';
   createPixCharge(input: CreatePixChargeInput): Promise<PixCharge>;
   /** Consulta o estado atual da cobrança direto na gateway. */
   getCharge(ref: ChargeRef): Promise<ChargeSnapshot>;
   /**
-   * Produz um resultado para uma cobrança de teste. Só o mock
-   * implementa; sem ele, a rota de simulação nem é registrada.
+   * Produz um resultado para uma cobrança de teste. Só existe em gateways cujo
+   * PIX não pode ser pago; sem ele, a rota de simulação nem é registrada.
    */
   simulate?(ref: ChargeRef, outcome: SimulatedOutcome): Promise<ChargeSnapshot>;
 }

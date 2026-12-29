@@ -10,6 +10,7 @@ import { MIGRATIONS_FOLDER } from '../src/db/migrate.js';
 import { seed } from '../src/db/seed.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 import { MockGateway } from '../src/modules/payments/gateway/mock.js';
+import type { PaymentGateway } from '../src/modules/payments/gateway/types.js';
 import type { PaymentsService } from '../src/modules/payments/payments.service.js';
 import { signPagsmileBody } from '../src/modules/payments/gateway/pagsmile-webhook.js';
 
@@ -51,9 +52,13 @@ export interface TestContext {
 
 /**
  * Sobe a API inteira sobre um Postgres em memória (PGlite), com as migrations
- * reais e a gateway falsa. Cada arquivo de teste recebe um banco limpo.
+ * reais e a gateway falsa (ou a informada em `customGateway`). Cada arquivo de
+ * teste recebe um banco limpo.
  */
-export async function createTestContext(envOverrides: Record<string, string> = {}): Promise<TestContext> {
+export async function createTestContext(
+  envOverrides: Record<string, string> = {},
+  customGateway?: PaymentGateway,
+): Promise<TestContext> {
   const client = new PGlite();
   const db = drizzle(client, { schema }) as unknown as Db;
   await migrate(drizzle(client), { migrationsFolder: MIGRATIONS_FOLDER });
@@ -76,7 +81,7 @@ export async function createTestContext(envOverrides: Record<string, string> = {
   const { app: expressApp, payments } = buildApp({
     env,
     db,
-    gateway,
+    gateway: customGateway ?? gateway,
     logDestination: { write: (line) => void logs.push(JSON.parse(line)) },
   });
   const server = await new Promise<import('node:http').Server>((resolve) => {

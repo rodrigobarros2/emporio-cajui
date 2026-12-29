@@ -257,7 +257,9 @@ export function OrderPage() {
         </div>
       )}
 
-      {order.payment?.provider === 'mock' && view === 'awaiting' && <MockPanel paymentId={order.payment.id} onDone={refresh} />}
+      {order.payment && order.payment.provider in SIMULATED_GATEWAYS && view === 'awaiting' && (
+        <SimulationPanel payment={order.payment} onDone={refresh} />
+      )}
     </div>
   );
 }
@@ -447,23 +449,27 @@ function CancelOrder({ pending, error, onConfirm }: { pending: boolean; error: s
   );
 }
 
-/**
- * Painel de demonstração. Só aparece quando a API está com a gateway falsa
- * (PAYMENT_PROVIDER=mock); com a Pagsmile ele não existe.
- */
-function MockPanel({ paymentId, onDone }: { paymentId: string; onDone: () => void }) {
+/** Gateways de teste em que o PIX não pode ser pago, e o que dizer sobre cada uma. */
+const SIMULATED_GATEWAYS: Record<string, string> = {
+  juntosefaz:
+    'A loja está ligada ao ambiente de testes da Juntos Se Faz, onde o PIX não pode ser pago de verdade. Escolha o resultado que a gateway deve devolver:',
+  mock: 'A API está usando uma gateway simulada, então este PIX não pode ser pago de verdade. Escolha o resultado:',
+};
+
+/** Painel de demonstração. Com a Pagsmile ele não aparece. */
+function SimulationPanel({ payment, onDone }: { payment: Payment; onDone: () => void }) {
   const simulate = useMutation({
-    mutationFn: (outcome: 'SUCCESS' | 'REFUSED' | 'EXPIRED') => api.simulatePayment(paymentId, outcome),
+    mutationFn: (outcome: 'SUCCESS' | 'REFUSED' | 'EXPIRED') => api.simulatePayment(payment.id, outcome),
     onSettled: onDone,
   });
 
   return (
-    <aside className="mt-8 rounded-xl border-2 border-dashed border-sombra bg-white p-4" aria-labelledby="titulo-mock">
-      <h2 id="titulo-mock" className="text-lg font-bold">
+    <aside className="mt-8 rounded-xl border-2 border-dashed border-sombra bg-white p-4" aria-labelledby="titulo-simulacao">
+      <h2 id="titulo-simulacao" className="text-lg font-bold">
         Modo demonstração
       </h2>
       <p className="mt-1 text-sm text-sombra">
-        A API está usando uma gateway simulada, então este PIX não pode ser pago de verdade. Escolha o resultado:
+        {SIMULATED_GATEWAYS[payment.provider]}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className="btn btn-primario" disabled={simulate.isPending} onClick={() => simulate.mutate('SUCCESS')}>

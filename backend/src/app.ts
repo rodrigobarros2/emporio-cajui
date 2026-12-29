@@ -21,6 +21,7 @@ import {
 import { AdminService } from './modules/admin/admin.service.js';
 import { AuthService } from './modules/auth/auth.service.js';
 import { OrdersService } from './modules/orders/orders.service.js';
+import { JuntosSeFazGateway } from './modules/payments/gateway/juntosefaz.js';
 import { MockGateway } from './modules/payments/gateway/mock.js';
 import { PagsmileGateway } from './modules/payments/gateway/pagsmile.js';
 import type { PaymentGateway } from './modules/payments/gateway/types.js';
@@ -56,11 +57,18 @@ export function createGateway(env: Env): PaymentGateway {
     }
     return new MockGateway();
   }
+  if (env.PAYMENT_PROVIDER === 'juntosefaz') {
+    return new JuntosSeFazGateway({
+      baseUrl: env.JUNTOSEFAZ_BASE_URL,
+      token: env.JUNTOSEFAZ_TOKEN!,
+      timeoutMs: env.GATEWAY_TIMEOUT_MS,
+    });
+  }
   return new PagsmileGateway({
     baseUrl: env.PAGSMILE_BASE_URL,
     appId: env.PAGSMILE_APP_ID!,
     securityKey: env.PAGSMILE_SECURITY_KEY!,
-    timeoutMs: env.PAGSMILE_TIMEOUT_MS,
+    timeoutMs: env.GATEWAY_TIMEOUT_MS,
     integration: env.PAGSMILE_INTEGRATION,
   });
 }
@@ -214,7 +222,7 @@ export function buildApp(options: AppOptions): BuiltApp {
   const openApiDocument = buildOpenApiDocument([...apiDefinitions, ...webhookDefinitions], {
     title: 'Empório Cajuí API',
     description:
-      'API REST de produtos, pedidos e pagamentos PIX (Pagsmile, ambiente sandbox). Valores monetários são sempre inteiros em centavos.',
+      'API REST de produtos, pedidos e pagamentos PIX (gateways em ambiente de testes). Valores monetários são sempre inteiros em centavos.',
     version: '1.0.0',
     // Relativo: o "Try it out" chama a mesma origem em que a página foi aberta.
     serverUrl: '/',

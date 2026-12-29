@@ -330,8 +330,8 @@ export function adminRoutes({ admin, guards }: RouteDeps): RouteDefinition[] {
 }
 
 /**
- * Rota de simulação. Só é registrada quando a gateway em uso sabe simular
- * (`mock`); com a Pagsmile ela não existe.
+ * Rota de simulação. Só é registrada quando a gateway em uso é de testes e o PIX
+ * dela não pode ser pago (`juntosefaz` e `mock`); com a Pagsmile ela não existe.
  */
 export function devRoutes({ gateway, payments }: RouteDeps): RouteDefinition[] {
   if (!gateway.simulate) return [];
@@ -339,10 +339,10 @@ export function devRoutes({ gateway, payments }: RouteDeps): RouteDefinition[] {
     route({
       method: 'post',
       path: '/dev/payments/:id/simulate',
-      tags: ['Simulação (mock)'],
+      tags: ['Simulação (gateway de testes)'],
       summary: 'Simula o resultado de um pagamento',
       description: 
-        'Disponível apenas com `PAYMENT_PROVIDER=mock`. Não existe com a gateway real.',
+        'Disponível com `PAYMENT_PROVIDER=juntosefaz` ou `mock`, cujo PIX não pode ser pago. O backend pede o resultado à gateway e aplica a resposta dela. Não existe com a Pagsmile.',
       params: idParamSchema,
       body: simulateBodySchema,
       responses: { 200: { description: 'Pagamento atualizado', schema: paymentSchema }, 404: error('Pagamento não encontrado'), 409: error('Pagamento criado em outra gateway'), 502: error('Falha na gateway') },

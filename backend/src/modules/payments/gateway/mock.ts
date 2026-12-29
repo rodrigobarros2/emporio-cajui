@@ -14,8 +14,8 @@ interface MockCharge {
  *  1. testes automatizados, que não devem depender de rede;
  *  2. rodar o projeto localmente sem credenciais (PAYMENT_PROVIDER=mock).
  *
- * NÃO é a integração avaliada: a integração real está em pagsmile.ts. O mock
- * imita os status da Pagsmile e usa o mesmo caminho de código depois da resposta.
+ * NÃO é a integração avaliada: as integrações reais estão em juntosefaz.ts e
+ * pagsmile.ts. O mock imita os status da Pagsmile.
  */
 export class MockGateway implements PaymentGateway {
   readonly name = 'mock' as const;

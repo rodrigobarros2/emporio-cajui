@@ -35,7 +35,7 @@ const envSchema = z
     ADMIN_EMAIL: z.email().optional(),
     ADMIN_PASSWORD: z.string().min(10, 'ADMIN_PASSWORD precisa ter ao menos 10 caracteres').optional(),
 
-    PAYMENT_PROVIDER: z.enum(['pagsmile', 'mock']).default('pagsmile'),
+    PAYMENT_PROVIDER: z.enum(['pagsmile', 'juntosefaz', 'mock']).default('pagsmile'),
     PAGSMILE_BASE_URL: z.string().url().default('https://gateway-test.pagsmile.com'),
     PAGSMILE_APP_ID: z.string().optional(),
     PAGSMILE_SECURITY_KEY: z.string().optional(),
@@ -43,25 +43,36 @@ const envSchema = z
     PAGSMILE_WEBHOOK_SECRET: z.string().optional(),
     /** "pix" = API direta com QR na nossa tela; "checkout" = página de pagamento da Pagsmile. */
     PAGSMILE_INTEGRATION: z.enum(['pix', 'checkout']).default('pix'),
-    PAGSMILE_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+
+    JUNTOSEFAZ_BASE_URL: z.string().url().default('https://www.juntosefaz.com.br/gateway/api/v1'),
+    JUNTOSEFAZ_TOKEN: z.string().optional(),
+
+    /** Tempo máximo de espera por uma resposta da gateway. */
+    GATEWAY_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
     /** Diferença máxima aceita entre o timestamp do webhook e o relógio do servidor. */
     WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().positive().default(300),
     /** Intervalo da reconciliação automática de pagamentos em aberto. 0 desliga. */
     RECONCILE_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(60),
   })
   .superRefine((env, ctx) => {
-    if (env.PAYMENT_PROVIDER !== 'pagsmile') return;
-    for (const key of ['PAGSMILE_APP_ID', 'PAGSMILE_SECURITY_KEY'] as const) {
+    const required = {
+      pagsmile: ['PAGSMILE_APP_ID', 'PAGSMILE_SECURITY_KEY'],
+      juntosefaz: ['JUNTOSEFAZ_TOKEN'],
+      mock: [],
+    } as const;
+    for (const key of required[env.PAYMENT_PROVIDER]) {
       if (!env[key]) {
         ctx.addIssue({
           code: 'custom',
           path: [key],
-          message: `${key} é obrigatória quando PAYMENT_PROVIDER=pagsmile`,
+          message: `${key} é obrigatória quando PAYMENT_PROVIDER=${env.PAYMENT_PROVIDER}`,
         });
       }
     }
-    if (env.NODE_ENV === 'production' && !env.PAGSMILE_BASE_URL.startsWith('https://')) {
-      ctx.addIssue({ code: 'custom', path: ['PAGSMILE_BASE_URL'], message: 'use HTTPS em produção' });
+    for (const key of ['PAGSMILE_BASE_URL', 'JUNTOSEFAZ_BASE_URL'] as const) {
+      if (env.NODE_ENV === 'production' && !env[key].startsWith('https://')) {
+        ctx.addIssue({ code: 'custom', path: [key], message: 'use HTTPS em produção' });
+      }
     }
   });
 

@@ -128,6 +128,11 @@ describe('configuração', () => {
     expect(() => loadEnv({ ...base, PAYMENT_PROVIDER: 'pagsmile' })).toThrow(/PAGSMILE_APP_ID/);
   });
 
+  it('exige o token quando o provedor é juntosefaz', () => {
+    expect(() => loadEnv({ ...base, PAYMENT_PROVIDER: 'juntosefaz' })).toThrow(/JUNTOSEFAZ_TOKEN/);
+    expect(loadEnv({ ...base, PAYMENT_PROVIDER: 'juntosefaz', JUNTOSEFAZ_TOKEN: 't' }).PAYMENT_PROVIDER).toBe('juntosefaz');
+  });
+
   it('trata variável vazia como não definida', () => {
     expect(() => loadEnv({ ...base, PAYMENT_PROVIDER: 'pagsmile', PAGSMILE_APP_ID: '', PAGSMILE_SECURITY_KEY: '' })).toThrow(
       /PAGSMILE_SECURITY_KEY/,

@@ -79,8 +79,8 @@ describe('tela do pedido', () => {
     expect(await screen.findByRole('heading', { name: 'Pedido cancelado' })).toBeInTheDocument();
   });
 
-  it('só mostra o painel de simulação com a gateway falsa', async () => {
-    mockApi({ [orderRoute]: { body: makeOrder({ payment: makePayment({ provider: 'mock' }) }) } });
+  it.each(['mock', 'juntosefaz'])('mostra o painel de simulação com a gateway %s', async (provider) => {
+    mockApi({ [orderRoute]: { body: makeOrder({ payment: makePayment({ provider }) }) } });
     renderApp(path);
     expect(await screen.findByRole('heading', { name: 'Modo demonstração' })).toBeInTheDocument();
   });

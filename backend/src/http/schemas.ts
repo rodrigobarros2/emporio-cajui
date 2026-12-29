@@ -69,7 +69,7 @@ export const idempotencyHeaderSchema = z.object({
 });
 
 export const simulateBodySchema = z.object({
-  outcome: z.enum(SIMULATED_OUTCOMES).describe('Resultado a simular na gateway falsa'),
+  outcome: z.enum(SIMULATED_OUTCOMES).describe('Resultado a simular na gateway de testes'),
 });
 
 export const loginBodySchema = z.object({
@@ -122,7 +122,7 @@ export const productListSchema = z.object({
 export const paymentSchema = z.object({
   id: z.uuid(),
   orderId: z.uuid(),
-  provider: z.string().describe('pagsmile ou mock'),
+  provider: z.string().describe('juntosefaz, pagsmile ou mock'),
   method: z.string(),
   status: z.enum(PAYMENT_STATUSES),
   amountCents: z.number().int(),
