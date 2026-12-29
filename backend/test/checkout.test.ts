@@ -142,6 +142,20 @@ describe('pedidos', () => {
     expect(second.response.json().id).toBe(first.response.json().id);
   });
 
+  it('recusa a mesma Idempotency-Key com dados diferentes', async () => {
+    const headers = { 'idempotency-key': 'tentativa-alterada' };
+    await createOrder(ctx.app, headers);
+    const [product] = await listProducts(ctx.app);
+    const changed = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/orders',
+      headers,
+      payload: { customer: validCustomer, items: [{ productId: product!.id, quantity: 5 }] },
+    });
+    expect(changed.statusCode).toBe(422);
+    expect(changed.json().error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+  });
+
   it('com Idempotency-Key, requisições simultâneas criam um único pedido', async () => {
     const headers = { 'idempotency-key': 'tentativa-concorrente' };
     const responses = await Promise.all([createOrder(ctx.app, headers), createOrder(ctx.app, headers), createOrder(ctx.app, headers)]);

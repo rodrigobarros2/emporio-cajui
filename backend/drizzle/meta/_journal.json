@@ -15,6 +15,13 @@
       "when": 1798491002580,
       "tag": "0001_auth_and_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798505719893,
+      "tag": "0002_idempotency_and_checks",
+      "breakpoints": true
     }
   ]
 }

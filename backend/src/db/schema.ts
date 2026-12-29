@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -55,6 +56,7 @@ export const products = pgTable(
   (table) => [
     uniqueIndex('products_slug_unique').on(table.slug),
     index('products_category_idx').on(table.category),
+    check('products_price_positive', sql`${table.priceCents} > 0`),
   ],
 );
 
@@ -71,6 +73,8 @@ export const orders = pgTable(
     totalCents: integer('total_cents').notNull(),
     /** Chave enviada pelo cliente (header Idempotency-Key) para evitar pedidos duplicados. */
     idempotencyKey: text('idempotency_key'),
+    /** Hash dos dados enviados com a chave: detecta a mesma chave reutilizada em outro pedido. */
+    idempotencyFingerprint: text('idempotency_fingerprint'),
     paidAt: timestamp('paid_at', { withTimezone: true }),
     ...timestamps,
   },
@@ -78,6 +82,7 @@ export const orders = pgTable(
     uniqueIndex('orders_idempotency_key_unique').on(table.idempotencyKey),
     // Listagem do painel: filtra por status e ordena do mais recente para o mais antigo.
     index('orders_status_created_idx').on(table.status, table.createdAt),
+    check('orders_total_positive', sql`${table.totalCents} > 0`),
   ],
 );
 
@@ -96,7 +101,11 @@ export const orderItems = pgTable(
     unitPriceCents: integer('unit_price_cents').notNull(),
     quantity: integer('quantity').notNull(),
   },
-  (table) => [index('order_items_order_idx').on(table.orderId)],
+  (table) => [
+    index('order_items_order_idx').on(table.orderId),
+    check('order_items_quantity_positive', sql`${table.quantity} > 0`),
+    check('order_items_price_positive', sql`${table.unitPriceCents} > 0`),
+  ],
 );
 
 export const payments = pgTable(
@@ -128,6 +137,7 @@ export const payments = pgTable(
     uniqueIndex('payments_out_trade_no_unique').on(table.outTradeNo),
     index('payments_order_idx').on(table.orderId),
     index('payments_status_idx').on(table.status),
+    check('payments_amount_positive', sql`${table.amountCents} > 0`),
     // Garante no banco que um pedido nunca tenha duas cobranças em aberto,
     // mesmo com duas requisições simultâneas.
     uniqueIndex('payments_one_active_per_order')

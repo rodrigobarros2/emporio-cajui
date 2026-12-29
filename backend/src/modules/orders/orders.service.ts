@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { orderItems, orders, type Order, type OrderItem } from '../../db/schema.js';
@@ -18,6 +19,13 @@ export interface OrderWithItems {
 /** Teto de segurança por pedido (o PIX da Pagsmile aceita até R$ 50.000 por transação). */
 export const MAX_ORDER_TOTAL_CENTS = 50_000_00;
 
+/** Resumo do conteúdo do pedido, independente da ordem dos itens. */
+function fingerprintOf(customer: CreateOrderInput['customer'], quantities: Map<string, number>): string {
+  const items = [...quantities.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const content = [customer.name, customer.email, customer.phone, customer.document, items];
+  return createHash('sha256').update(JSON.stringify(content)).digest('hex');
+}
+
 export class OrdersService {
   constructor(
     private readonly db: Db,
@@ -29,18 +37,21 @@ export class OrdersService {
    * são sempre lidos do banco, nunca do corpo da requisição.
    *
    * Com `idempotencyKey`, repetir a mesma requisição (duplo clique, retry de
-   * rede) devolve o pedido já criado em vez de criar outro.
+   * rede) devolve o pedido já criado em vez de criar outro. A mesma chave com
+   * dados diferentes é recusada: devolver o pedido antigo faria a pessoa pagar
+   * por algo que ela já tinha alterado.
    */
   async create(input: CreateOrderInput, idempotencyKey?: string): Promise<OrderWithItems & { created: boolean }> {
-    if (idempotencyKey) {
-      const existing = await this.findByIdempotencyKey(idempotencyKey);
-      if (existing) return { ...existing, created: false };
-    }
-
     // Junta linhas repetidas do mesmo produto.
     const quantities = new Map<string, number>();
     for (const item of input.items) {
       quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.quantity);
+    }
+
+    const fingerprint = fingerprintOf(input.customer, quantities);
+    if (idempotencyKey) {
+      const existing = await this.findRepeated(idempotencyKey, fingerprint);
+      if (existing) return { ...existing, created: false };
     }
 
     const found = await this.productsService.findActiveByIds([...quantities.keys()]);
@@ -72,6 +83,7 @@ export class OrdersService {
             customerDocument: input.customer.document,
             totalCents,
             idempotencyKey: idempotencyKey ?? null,
+            idempotencyFingerprint: idempotencyKey ? fingerprint : null,
           })
           .returning();
         if (!order) throw new Error('falha ao inserir pedido');
@@ -86,7 +98,7 @@ export class OrdersService {
     } catch (error) {
       // Duas requisições com a mesma chave chegaram juntas: a segunda devolve o pedido da primeira.
       if (idempotencyKey && isUniqueViolation(error)) {
-        const existing = await this.findByIdempotencyKey(idempotencyKey);
+        const existing = await this.findRepeated(idempotencyKey, fingerprint);
         if (existing) return { ...existing, created: false };
       }
       throw error;
@@ -99,9 +111,14 @@ export class OrdersService {
     return { order, items: await this.itemsOf(order.id) };
   }
 
-  private async findByIdempotencyKey(key: string): Promise<OrderWithItems | null> {
+  /** Pedido já criado com esta chave, desde que o conteúdo seja o mesmo. */
+  private async findRepeated(key: string, fingerprint: string): Promise<OrderWithItems | null> {
     const [order] = await this.db.select().from(orders).where(eq(orders.idempotencyKey, key)).limit(1);
-    return order ? { order, items: await this.itemsOf(order.id) } : null;
+    if (!order) return null;
+    if (order.idempotencyFingerprint && order.idempotencyFingerprint !== fingerprint) {
+      throw unprocessable('IDEMPOTENCY_KEY_REUSED', 'Esta Idempotency-Key já foi usada em um pedido com outros dados.');
+    }
+    return { order, items: await this.itemsOf(order.id) };
   }
 
   private itemsOf(orderId: string): Promise<OrderItem[]> {

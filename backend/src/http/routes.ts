@@ -108,7 +108,7 @@ export function orderRoutes({ orders, payments, guards }: RouteDeps): RouteDefin
         200: { description: 'Pedido já existia para esta Idempotency-Key', schema: orderSchema },
         201: { description: 'Pedido criado', schema: orderSchema },
         400: error('Dados inválidos'),
-        422: error('Produto indisponível ou total fora do limite'),
+        422: error('Produto indisponível, total fora do limite ou Idempotency-Key reutilizada com outros dados'),
       },
       handler: async ({ body, headers }) => {
         const result = await orders.create(body, headers['idempotency-key']);
