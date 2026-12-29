@@ -6,7 +6,9 @@ A pessoa escolhe produtos, informa seus dados, recebe um código PIX com prazo d
 
 > Loja de demonstração: nenhum produto é enviado e os pagamentos rodam em ambiente de teste.
 
-**Para ver funcionando em um comando, sem credenciais** (gateway simulada, [entenda por quê](#modo-sem-credenciais-mock)):
+**Loja no ar, na AWS:** https://emporio-cajui.77-113-100-219.sslip.io
+
+**Para rodar na sua máquina em um comando, sem credenciais** (gateway simulada, [entenda por quê](#modo-sem-credenciais-mock)):
 
 ```bash
 git clone https://github.com/rodrigobarros2/emporio-cajui.git && cd emporio-cajui
@@ -471,4 +473,5 @@ Usei IA neste projeto e descrevo aqui como.
 ## Links
 
 - Repositório: https://github.com/rodrigobarros2/emporio-cajui
-- Deploy: não publicado. A aplicação roda localmente com Docker Compose, como descrito em [Como rodar](#como-rodar)
+- Loja no ar: **https://emporio-cajui.77-113-100-219.sslip.io**, com a [documentação da API](https://emporio-cajui.77-113-100-219.sslip.io/docs/). Usa o ambiente de testes da Juntos Se Faz, então nenhum PIX é cobrado de verdade. A senha do painel vai no e-mail de entrega
+- Deploy: AWS (EC2, RDS e CloudWatch), criado pelo CloudFormation em [`deploy/aws`](deploy/aws/README.md)

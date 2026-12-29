@@ -1,0 +1,13 @@
+# O Caddy obtém e renova o certificado HTTPS sozinho e redireciona HTTP para HTTPS.
+{$SITE_DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+
+	@api path /api/* /docs /docs/* /health
+	handle @api {
+		reverse_proxy api:3333
+	}
+	handle {
+		reverse_proxy web:80
+	}
+}

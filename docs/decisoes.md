@@ -12,6 +12,7 @@ Registro curto das decisões que mais influenciam o código: o problema, o que f
 | [6](#6-regras-críticas-também-no-banco) | Regras críticas também no banco |
 | [7](#7-rastreio-por-requisição-e-por-pagamento) | Rastreio por requisição e por pagamento |
 | [8](#8-guardar-o-mínimo-de-dados-pessoais) | Guardar o mínimo de dados pessoais |
+| [9](#9-publicação-uma-ec2-com-docker-compose-e-banco-no-rds) | Publicação: uma EC2 com Docker Compose e banco no RDS |
 
 ## 1. Monolito modular, sem filas nem microsserviços
 
@@ -91,3 +92,13 @@ Registro curto das decisões que mais influenciam o código: o problema, o que f
 **Escolha.** O histórico guarda só uma lista explícita de campos operacionais. O CPF do comprador sai mascarado em toda resposta da API.
 
 **O que se perde.** Um campo novo e útil da gateway não é guardado até entrar na lista.
+
+## 9. Publicação: uma EC2 com Docker Compose e banco no RDS
+
+**Problema.** A loja precisa de um endereço público com HTTPS, sem perder pedidos quando o servidor é reiniciado ou trocado.
+
+**Escolha.** Uma EC2 roda os mesmos contêineres do ambiente local, com o Caddy na frente cuidando do HTTPS. O PostgreSQL fica no RDS, fora do servidor, com backup diário e sem acesso pela internet. Tudo é criado por um arquivo do CloudFormation ([`deploy/aws`](../deploy/aws/README.md)); as senhas são geradas pela AWS e ficam no Secrets Manager. Loja e API usam o mesmo domínio, o que dispensa CORS em produção.
+
+**O que se perde.** Um servidor só: durante uma atualização ou falha dele, a loja fica fora do ar. O domínio usa o `sslip.io`, um serviço gratuito de terceiros que resolve o IP escrito no próprio nome.
+
+**Quando mudar.** Com tráfego real: domínio próprio, contêineres no ECS Fargate atrás de um load balancer e banco Multi-AZ. O limite de requisições, hoje na memória da API, iria para o Redis.
