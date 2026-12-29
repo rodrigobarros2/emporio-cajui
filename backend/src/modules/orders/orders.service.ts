@@ -17,7 +17,7 @@ export interface OrderWithItems {
 }
 
 /** Teto de segurança por pedido (o PIX da Pagsmile aceita até R$ 50.000 por transação). */
-export const MAX_ORDER_TOTAL_CENTS = 50_000_00;
+const MAX_ORDER_TOTAL_CENTS = 50_000_00;
 
 /** Resumo do conteúdo do pedido, independente da ordem dos itens. */
 function fingerprintOf(customer: CreateOrderInput['customer'], quantities: Map<string, number>): string {

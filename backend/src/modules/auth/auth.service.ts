@@ -11,7 +11,7 @@ export interface AuthenticatedUser {
   role: UserRole;
 }
 
-export const TOKEN_TTL_SECONDS = 2 * 60 * 60;
+const TOKEN_TTL_SECONDS = 2 * 60 * 60;
 const ISSUER = 'emporio-cajui';
 
 const invalidCredentials = () => new AppError(401, 'INVALID_CREDENTIALS', 'E-mail ou senha incorretos.');

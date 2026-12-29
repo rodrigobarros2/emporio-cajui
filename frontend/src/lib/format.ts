@@ -3,7 +3,7 @@ const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' 
 /** 1290 -> "R$ 12,90" */
 export const formatMoney = (cents: number): string => brl.format(cents / 100);
 
-export const onlyDigits = (value: string): string => value.replace(/\D/g, '');
+const onlyDigits = (value: string): string => value.replace(/\D/g, '');
 
 /** Aplica a máscara 000.000.000-00 conforme a pessoa digita. */
 export function maskCpf(value: string): string {

@@ -13,7 +13,7 @@ import { z } from 'zod';
 type Schema = z.ZodType;
 type Out<S> = S extends Schema ? z.output<S> : undefined;
 
-export interface RouteResult {
+interface RouteResult {
   status?: number;
   body: unknown;
 }

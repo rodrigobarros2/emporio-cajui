@@ -20,14 +20,14 @@ export const APP_ID = '1600000000000001';
 export const JWT_SECRET = 'segredo-jwt-apenas-para-testes-0123456789';
 export const ADMIN = { email: 'admin@cajui.test', password: 'senha-de-teste-123' };
 
-export interface InjectOptions {
+interface InjectOptions {
   method: 'GET' | 'POST';
   url: string;
   headers?: Record<string, string>;
   payload?: unknown;
 }
 
-export interface InjectResponse {
+interface InjectResponse {
   statusCode: number;
   body: string;
   json: () => any;

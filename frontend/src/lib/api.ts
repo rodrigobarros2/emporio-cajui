@@ -60,7 +60,7 @@ export interface LoginResponse {
   user: { id: string; email: string; role: string };
 }
 
-export interface AdminOrderSummary {
+interface AdminOrderSummary {
   id: string;
   code: string;
   status: OrderStatus;

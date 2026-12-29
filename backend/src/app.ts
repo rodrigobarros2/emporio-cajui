@@ -50,7 +50,7 @@ export interface BuiltApp {
 const API_PREFIX = '/api';
 
 /** A validação do env garante que as credenciais do provedor escolhido existem. */
-export function createGateway(env: Env): PaymentGateway {
+function createGateway(env: Env): PaymentGateway {
   if (env.PAYMENT_PROVIDER === 'mock') {
     if (env.NODE_ENV === 'production') {
       throw new Error('PAYMENT_PROVIDER=mock não pode ser usado em produção.');

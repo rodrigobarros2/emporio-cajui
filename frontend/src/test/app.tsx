@@ -48,7 +48,7 @@ export const makeOrder = (changes: Partial<Order> = {}): Order => ({
   ...changes,
 });
 
-export interface ApiCall {
+interface ApiCall {
   method: string;
   path: string;
   headers: Record<string, string>;
