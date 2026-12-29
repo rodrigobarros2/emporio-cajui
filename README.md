@@ -6,7 +6,7 @@ A pessoa escolhe produtos, informa seus dados, recebe um código PIX com prazo d
 
 > Loja de demonstração: nenhum produto é enviado e os pagamentos rodam em ambiente de teste.
 
-**Loja no ar, na AWS:** https://emporio-cajui.77-113-100-219.sslip.io
+**Loja no ar:** https://emporio-cajui.onrender.com (hospedagem gratuita: depois de 15 minutos sem visitas, o primeiro acesso leva cerca de um minuto)
 
 **Para rodar na sua máquina em um comando, sem credenciais** (gateway simulada, [entenda por quê](#modo-sem-credenciais-mock)):
 
@@ -33,7 +33,7 @@ Loja em http://localhost:5173, painel em http://localhost:5173/admin (`admin@emp
 | Frontend | React 19 + Vite + Tailwind CSS 4 | TanStack Query cuida de cache e atualização do pagamento; React Hook Form valida o checkout. |
 | Autenticação | JWT + scrypt | Token de 2 horas para o painel; senha guardada só como hash. |
 | Testes | Vitest + PGlite + Testing Library | A API inteira roda nos testes sobre um Postgres em memória, sem Docker. |
-| Infra | Docker Compose + GitHub Actions + AWS | Um comando sobe tudo; a CI roda tipos, testes e build. |
+| Infra | Docker Compose + GitHub Actions + Render e Neon (antes, AWS) | Um comando sobe tudo; a CI roda tipos, testes e build. |
 
 ## Arquitetura
 
@@ -130,6 +130,7 @@ No frontend há só `VITE_API_URL` (padrão `http://localhost:3333`), que não �
 | `PORT` | não | `3333` | Porta da API. |
 | `FRONTEND_URL` | não | `http://localhost:5173` | Origem liberada no CORS (várias, separadas por vírgula). |
 | `PUBLIC_API_URL` | não | `http://localhost:3333` | URL pública da API. Base da `notify_url` enviada à gateway. |
+| `STOREFRONT_DIR` | não | | Pasta da loja compilada. Com ela, a API também serve a loja, e um contêiner basta. |
 | `TRUST_PROXY_HOPS` | não | `0` | Quantos proxies confiáveis ficam na frente da API. Com `0`, `X-Forwarded-For` é ignorado, para ninguém forjar o IP e escapar do limite de requisições. |
 | `JUNTOSEFAZ_BASE_URL` | não | `https://www.juntosefaz.com.br/gateway/api/v1` | Endereço da API de staging. |
 | `PIX_EXPIRATION_MINUTES` | não | `30` | Validade de cada PIX, de 1 a 1440 minutos. |
@@ -178,11 +179,11 @@ Como a documentação pede só dados fictícios, nome, CPF, e-mail e telefone **
 
 ## Documentação da API
 
-**Swagger:** [no ar](https://emporio-cajui.77-113-100-219.sslip.io/docs/) ou em http://localhost:3333/docs (JSON em `/docs/json`). É gerado dos mesmos esquemas que validam as requisições. Mais exemplos e a tabela de erros estão em [`docs/api.md`](docs/api.md).
+**Swagger:** http://localhost:3333/docs, com o projeto rodando (JSON em `/docs/json`). É gerado dos mesmos esquemas que validam as requisições. Mais exemplos e a tabela de erros estão em [`docs/api.md`](docs/api.md).
 
 | Método | Rota | Descrição |
 | --- | --- | --- |
-| `GET` | `/health` | Verifica API e banco. |
+| `GET` | `/health` | Verifica API e banco. `/health/live` verifica só a API. |
 | `GET` | `/api/products` | Lista produtos. Query: `search`, `category`, `page`, `pageSize`. |
 | `GET` | `/api/products/:id` | Detalhe de um produto. |
 | `POST` | `/api/orders` | Cria um pedido. Header opcional `Idempotency-Key`. |
@@ -280,5 +281,6 @@ O porquê das escolhas de arquitetura está em [`docs/decisoes.md`](docs/decisoe
 ## Links
 
 - Repositório: https://github.com/rodrigobarros2/emporio-cajui
-- Loja no ar: **https://emporio-cajui.77-113-100-219.sslip.io**, com a [documentação da API](https://emporio-cajui.77-113-100-219.sslip.io/docs/). Usa o ambiente de testes da Juntos Se Faz, então nenhum PIX é cobrado de verdade. A senha do painel vai no e-mail de entrega
-- Deploy: AWS (EC2, RDS e CloudWatch), criado pelo CloudFormation em [`deploy/aws`](deploy/aws/README.md)
+- Loja no ar: https://emporio-cajui.onrender.com, com a [documentação da API](https://emporio-cajui.onrender.com/docs/). Usa o ambiente de testes da Juntos Se Faz, então nenhum PIX é cobrado de verdade
+- Deploy atual, gratuito: Render e Neon, em [`deploy/render`](deploy/render/README.md)
+- Deploy anterior: AWS (EC2, RDS e CloudWatch), criado pelo CloudFormation em [`deploy/aws`](deploy/aws/README.md). A loja foi publicada e testada na AWS em dezembro de 2026 e depois desligada, para não gerar custo. O mesmo arquivo recria tudo

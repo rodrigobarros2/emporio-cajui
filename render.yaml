@@ -1,0 +1,41 @@
+# Hospedagem gratuita: loja e API no Render, banco PostgreSQL no Neon.
+# Passo a passo em deploy/render/README.md.
+services:
+  - type: web
+    name: emporio-cajui
+    runtime: docker
+    plan: free
+    # A mesma região do banco no Neon (AWS us-east-2).
+    region: ohio
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health/live
+    autoDeployTrigger: checksPass
+    envVars:
+      # sync: false = o Render pede o valor na criação; ele nunca fica no repositório.
+      - key: DATABASE_URL
+        sync: false
+      - key: JUNTOSEFAZ_TOKEN
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        value: admin@emporiocajui.test
+      # Gerada pelo Render; dá para ver em Environment.
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: NODE_ENV
+        value: production
+      - key: PAYMENT_PROVIDER
+        value: juntosefaz
+      - key: FRONTEND_URL
+        value: https://emporio-cajui.onrender.com
+      - key: PUBLIC_API_URL
+        value: https://emporio-cajui.onrender.com
+      # Cloudflare e os balanceadores do Render ficam na frente. Com menos, o limite de
+      # requisições contaria por proxy, e não por visitante.
+      - key: TRUST_PROXY_HOPS
+        value: "3"
+      # Mais espaçada que o padrão, para o banco conseguir suspender entre as rodadas.
+      - key: RECONCILE_INTERVAL_SECONDS
+        value: "600"
