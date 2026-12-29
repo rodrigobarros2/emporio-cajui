@@ -4,6 +4,7 @@ import { Spinner } from '../components/Feedback';
 import { api, type Order } from '../lib/api';
 import { formatDateTime, formatMoney } from '../lib/format';
 import { readOrderHistory } from '../lib/order-history';
+import { usePageTitle } from '../lib/page-title';
 
 const STATUS_LABEL: Record<Order['status'], { text: string; className: string }> = {
   AWAITING_PAYMENT: { text: 'Aguardando pagamento', className: 'bg-cajuina-claro text-tinta' },
@@ -14,6 +15,7 @@ const STATUS_LABEL: Record<Order['status'], { text: string; className: string }>
 
 /** Pedidos feitos neste navegador (a loja não tem login). */
 export function OrdersPage() {
+  usePageTitle('Meus pedidos');
   const history = readOrderHistory();
   const results = useQueries({
     queries: history.map((stored) => ({

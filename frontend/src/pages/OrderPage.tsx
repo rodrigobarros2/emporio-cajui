@@ -5,6 +5,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ErrorNotice, Spinner } from '../components/Feedback';
 import { ApiError, api, errorMessage, type Order, type Payment } from '../lib/api';
 import { formatDateTime, formatMoney } from '../lib/format';
+import { usePageTitle } from '../lib/page-title';
 
 /** De quanto em quanto tempo a tela relê o pedido enquanto espera o pagamento. */
 const POLL_INTERVAL_MS = 3_000;
@@ -23,6 +24,17 @@ type View =
   | 'expired'
   | 'canceled'
   | 'refunded';
+
+/** Título da aba: quem saiu para o app do banco vê o resultado sem voltar à página. */
+const VIEW_TITLE: Record<View, string> = {
+  starting: 'Gerando PIX',
+  awaiting: 'Aguardando pagamento',
+  paid: 'Pagamento aprovado',
+  failed: 'Pagamento não concluído',
+  expired: 'PIX expirado',
+  canceled: 'Pedido cancelado',
+  refunded: 'Pagamento estornado',
+};
 
 function viewOf(order: Order): View {
   if (order.status === 'PAID') return 'paid';
@@ -59,6 +71,7 @@ export function OrderPage() {
   });
   const order = orderQuery.data;
   const view = order ? viewOf(order) : null;
+  usePageTitle(order && view ? `${VIEW_TITLE[view]}, pedido ${order.code}` : 'Pedido');
 
   const refresh = () => queryClient.invalidateQueries({ queryKey });
 
@@ -299,16 +312,21 @@ function AwaitingPayment(props: {
 }) {
   const { order, payment } = props;
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const codeRef = useRef<HTMLTextAreaElement>(null);
 
   const copy = async () => {
     if (!payment.pixCode) return;
     try {
       await navigator.clipboard.writeText(payment.pixCode);
       setCopied(true);
+      setCopyFailed(false);
       setTimeout(() => setCopied(false), 2500);
     } catch {
-      // Sem permissão de área de transferência: o código fica visível para copiar à mão.
+      // Sem permissão de área de transferência: seleciona o código para copiar à mão.
       setCopied(false);
+      setCopyFailed(true);
+      codeRef.current?.select();
     }
   };
 
@@ -342,6 +360,7 @@ function AwaitingPayment(props: {
               PIX copia e cola
             </label>
             <textarea
+              ref={codeRef}
               id="pix-codigo"
               readOnly
               rows={3}
@@ -352,6 +371,11 @@ function AwaitingPayment(props: {
             <button type="button" className="btn btn-destaque mt-2 w-full" onClick={copy}>
               {copied ? 'Código copiado' : 'Copiar código PIX'}
             </button>
+            {copyFailed && (
+              <p role="alert" className="mt-2 text-sm font-semibold">
+                O navegador não deixou copiar. O código está selecionado: use Copiar ou Ctrl+C.
+              </p>
+            )}
             <span className="sr-only" aria-live="polite">
               {copied ? 'Código PIX copiado para a área de transferência' : ''}
             </span>

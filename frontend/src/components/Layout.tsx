@@ -1,11 +1,23 @@
-import { useState } from 'react';
-import { Link, Outlet } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, Outlet, useLocation } from 'react-router-dom';
 import { useCart } from '../lib/cart';
 import { CartDrawer } from './CartDrawer';
 
 export function Layout() {
   const { count } = useCart();
   const [cartOpen, setCartOpen] = useState(false);
+  const { pathname } = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  const previousPath = useRef(pathname);
+
+  // Em uma SPA o navegador não faz isso sozinho: ao trocar de página, volta ao
+  // topo e leva o foco ao conteúdo, para o leitor de tela anunciar a página nova.
+  useEffect(() => {
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    window.scrollTo(0, 0);
+    mainRef.current?.focus({ preventScroll: true });
+  }, [pathname]);
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -49,7 +61,7 @@ export function Layout() {
         </div>
       </header>
 
-      <main id="conteudo" className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16">
+      <main ref={mainRef} id="conteudo" tabIndex={-1} className="mx-auto outline-none w-full max-w-6xl flex-1 px-4 pb-16">
         <Outlet />
       </main>
 

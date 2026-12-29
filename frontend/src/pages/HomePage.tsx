@@ -4,6 +4,7 @@ import { ErrorNotice } from '../components/Feedback';
 import { api, errorMessage, type Product } from '../lib/api';
 import { useCart } from '../lib/cart';
 import { formatMoney } from '../lib/format';
+import { usePageTitle } from '../lib/page-title';
 
 const PAGE_SIZE = 8;
 
@@ -18,6 +19,7 @@ function useDebounced<T>(value: T, delayMs: number): T {
 }
 
 export function HomePage() {
+  usePageTitle();
   const [searchInput, setSearchInput] = useState('');
   const [category, setCategory] = useState<string | undefined>();
   const [page, setPage] = useState(1);

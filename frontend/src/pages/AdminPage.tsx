@@ -1,8 +1,9 @@
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useState, type FormEvent } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ErrorNotice, Spinner } from '../components/Feedback';
 import { ApiError, api, errorMessage, type OrderStatus, type PaymentStatus } from '../lib/api';
 import { formatDateTime, formatMoney } from '../lib/format';
+import { usePageTitle } from '../lib/page-title';
 
 const TOKEN_KEY = 'cajui:admin-token';
 
@@ -47,16 +48,21 @@ const PAYMENT_STATUS: Record<PaymentStatus, string> = {
 const OUTCOME: Record<string, string> = { applied: 'Aplicado', ignored: 'Ignorado', rejected: 'Recusado' };
 
 export function AdminPage() {
+  usePageTitle('Painel administrativo');
+  const queryClient = useQueryClient();
   const [token, setToken] = useState<string | null>(readToken);
 
   const signIn = (value: string) => {
     storeToken(value);
     setToken(value);
   };
-  const signOut = () => {
+  const signOut = useCallback(() => {
     storeToken(null);
     setToken(null);
-  };
+    // Dados de clientes não ficam em memória depois de sair.
+    queryClient.removeQueries({ queryKey: ['admin-orders'] });
+    queryClient.removeQueries({ queryKey: ['admin-order'] });
+  }, [queryClient]);
 
   return (
     <div className="pt-8">
