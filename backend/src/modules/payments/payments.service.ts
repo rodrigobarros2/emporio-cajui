@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
-import type { Db, DbOrTx } from '../../db/client.js';
+import type { Db } from '../../db/client.js';
 import {
   ACTIVE_PAYMENT_STATUSES,
   orderItems,
@@ -13,11 +13,12 @@ import {
   type PaymentStatus,
 } from '../../db/schema.js';
 import { isUniqueViolation } from '../../shared/db-errors.js';
-import { AppError, GatewayError, conflict, notFound } from '../../shared/errors.js';
+import { GatewayError, conflict, notFound } from '../../shared/errors.js';
 import { decimalStringToCents } from '../../shared/money.js';
 import { mapPagsmileStatus, toAuditPayload, type PagsmileNotification } from './gateway/pagsmile-webhook.js';
 import type { ChargeSnapshot, PaymentGateway, SimulatedOutcome } from './gateway/types.js';
-import { canTransition, isActive } from './state-machine.js';
+import { PaymentLedger, type ChangeOutcome } from './payment-ledger.js';
+import { isActive } from './state-machine.js';
 
 export interface PaymentsServiceDeps {
   db: Db;
@@ -33,23 +34,6 @@ export interface PaymentsServiceDeps {
   pixExpirationMinutes: number;
   now?: () => Date;
 }
-
-type EventSource = 'webhook' | 'sync' | 'system' | 'simulation';
-type EventOutcome = 'applied' | 'ignored' | 'rejected';
-
-interface StatusChange {
-  paymentId: string;
-  /** Estado de destino já traduzido; null = evento sem efeito sobre o pagamento. */
-  target: PaymentStatus | null;
-  source: EventSource;
-  dedupeKey: string;
-  providerStatus?: string;
-  payload?: unknown;
-  /** Campos extras gravados junto, apenas se a transição for aplicada. */
-  patch?: Partial<Pick<Payment, 'providerTradeNo' | 'pixCode' | 'pixQrImage' | 'payUrl' | 'failureReason'>>;
-}
-
-export type ChangeOutcome = EventOutcome | 'duplicate';
 
 /** Tempo que uma cobrança pode ficar em INITIATED antes de ser considerada abandonada. */
 const INITIATED_GRACE_MS = 30_000;
@@ -82,12 +66,14 @@ export class PaymentsService {
   private readonly gateway: PaymentGateway;
   private readonly logger: Logger;
   private readonly now: () => Date;
+  private readonly ledger: PaymentLedger;
 
   constructor(private readonly deps: PaymentsServiceDeps) {
     this.db = deps.db;
     this.gateway = deps.gateway;
     this.logger = deps.logger;
     this.now = deps.now ?? (() => new Date());
+    this.ledger = new PaymentLedger(this.db, this.logger, this.now);
   }
 
   async getPayment(paymentId: string): Promise<Payment> {
@@ -174,7 +160,7 @@ export class PaymentsService {
         },
       });
 
-      const outcome = await this.changeStatus({
+      const outcome = await this.ledger.changeStatus({
         paymentId,
         target: charge.status ?? 'PENDING',
         source: 'system',
@@ -195,7 +181,7 @@ export class PaymentsService {
       }
     } catch (error) {
       const reason = error instanceof GatewayError ? error.message : 'Erro interno ao criar a cobrança.';
-      await this.changeStatus({
+      await this.ledger.changeStatus({
         paymentId,
         target: 'FAILED',
         source: 'system',
@@ -296,7 +282,7 @@ export class PaymentsService {
   /** Encerra a cobrança se ela venceu sem ser paga. O pedido continua aberto para um novo PIX. */
   private async expireIfOverdue(payment: Payment): Promise<Payment> {
     if (!this.isOverdue(payment)) return payment;
-    await this.changeStatus({
+    await this.ledger.changeStatus({
       paymentId: payment.id,
       target: 'EXPIRED',
       source: 'system',
@@ -327,11 +313,11 @@ export class PaymentsService {
 
     const dedupeKey = `${source}:${payment.id}:${snapshot.providerStatus}`;
     if (snapshot.amountCents !== null && snapshot.amountCents !== payment.amountCents) {
-      await this.rejectEvent(payment.id, source, dedupeKey, snapshot.providerStatus, snapshot.raw, 'valor divergente do pedido');
+      await this.ledger.rejectEvent(payment.id, source, dedupeKey, snapshot.providerStatus, snapshot.raw, 'valor divergente do pedido');
       return this.getPayment(payment.id);
     }
 
-    await this.changeStatus({
+    await this.ledger.changeStatus({
       paymentId: payment.id,
       target,
       source,
@@ -424,7 +410,7 @@ export class PaymentsService {
 
     const dedupeKey = `webhook:${notification.trade_no}:${notification.trade_status}:${notification.out_request_no ?? ''}`;
     const reject = (note: string) =>
-      this.rejectEvent(payment.id, 'webhook', dedupeKey, notification.trade_status, toAuditPayload(notification), note);
+      this.ledger.rejectEvent(payment.id, 'webhook', dedupeKey, notification.trade_status, toAuditPayload(notification), note);
 
     if (this.deps.expectedAppId && notification.app_id && notification.app_id !== this.deps.expectedAppId) {
       return reject('app_id não corresponde ao desta loja');
@@ -448,7 +434,7 @@ export class PaymentsService {
       }
     }
 
-    return this.changeStatus({
+    return this.ledger.changeStatus({
       paymentId: payment.id,
       target,
       source: 'webhook',
@@ -502,7 +488,7 @@ export class PaymentsService {
         .from(payments)
         .where(and(eq(payments.orderId, orderId), inArray(payments.status, [...ACTIVE_PAYMENT_STATUSES])));
       for (const { id } of open) {
-        await this.changeStatusInTx(tx, {
+        await this.ledger.changeStatusInTx(tx, {
           paymentId: id,
           target: 'CANCELED',
           source: 'system',
@@ -564,139 +550,13 @@ export class PaymentsService {
   }
 
   private markAbandoned(payment: Payment): Promise<ChangeOutcome> {
-    return this.changeStatus({
+    return this.ledger.changeStatus({
       paymentId: payment.id,
       target: 'FAILED',
       source: 'system',
       dedupeKey: `system:${payment.id}:abandoned`,
       patch: { failureReason: 'A criação da cobrança não foi concluída.' },
     });
-  }
-
-  private changeStatus(change: StatusChange): Promise<ChangeOutcome> {
-    return this.db.transaction((tx) => this.changeStatusInTx(tx, change));
-  }
-
-  /**
-   * Único ponto do sistema que altera o status de um pagamento.
-   *
-   * 1. Registra o evento com uma chave de deduplicação: se o mesmo evento já
-   *    foi visto (webhook reentregue), não faz mais nada.
-   * 2. Trava pedido e pagamento (SELECT ... FOR UPDATE), sempre nesta ordem,
-   *    para que dois eventos concorrentes sejam avaliados um de cada vez.
-   * 3. Só aplica a mudança se a máquina de estados permitir.
-   * 4. Atualiza o pedido na mesma transação: pagamento aprovado e pedido pago
-   *    nunca ficam fora de sincronia.
-   */
-  private async changeStatusInTx(tx: DbOrTx, change: StatusChange): Promise<ChangeOutcome> {
-    const [event] = await tx
-      .insert(paymentEvents)
-      .values({
-        paymentId: change.paymentId,
-        source: change.source,
-        dedupeKey: change.dedupeKey,
-        providerStatus: change.providerStatus ?? null,
-        outcome: 'ignored',
-        payload: change.payload ?? null,
-      })
-      .onConflictDoNothing({ target: paymentEvents.dedupeKey })
-      .returning({ id: paymentEvents.id });
-    if (!event) return 'duplicate';
-
-    const finish = async (outcome: EventOutcome, note?: string): Promise<EventOutcome> => {
-      await tx.update(paymentEvents).set({ outcome, note: note ?? null }).where(eq(paymentEvents.id, event.id));
-      return outcome;
-    };
-
-    const [unlocked] = await tx
-      .select({ orderId: payments.orderId })
-      .from(payments)
-      .where(eq(payments.id, change.paymentId))
-      .limit(1);
-    if (!unlocked) throw new AppError(500, 'INTERNAL_ERROR', 'Pagamento inexistente ao aplicar evento.');
-
-    const [order] = await tx.select().from(orders).where(eq(orders.id, unlocked.orderId)).for('update');
-    const [payment] = await tx.select().from(payments).where(eq(payments.id, change.paymentId)).for('update');
-    if (!order || !payment) throw new AppError(500, 'INTERNAL_ERROR', 'Pedido inexistente ao aplicar evento.');
-
-    const { target } = change;
-    if (target === null) return finish('ignored', 'status sem efeito sobre o pagamento');
-    if (target === payment.status) return finish('ignored', 'pagamento já estava neste status');
-
-    if (!canTransition(payment.status, target)) {
-      // A gateway diz que entrou dinheiro em uma cobrança que já encerramos
-      // (ex.: cliente pagou depois de cancelar). Não aprovamos o pedido
-      // automaticamente, mas também não escondemos: fica marcado para revisão.
-      if (target === 'SUCCEEDED') {
-        await tx.update(payments).set({ needsReview: true, updatedAt: this.now() }).where(eq(payments.id, payment.id));
-        this.logger.error(
-          { paymentId: payment.id, orderId: order.id, from: payment.status },
-          'pagamento confirmado pela gateway em cobrança já encerrada: revisar e estornar',
-        );
-      }
-      return finish('rejected', `transição não permitida: ${payment.status} -> ${target}`);
-    }
-
-    if (target === 'SUCCEEDED' && order.status !== 'AWAITING_PAYMENT') {
-      await tx.update(payments).set({ needsReview: true, updatedAt: this.now() }).where(eq(payments.id, payment.id));
-      return finish('rejected', `pedido não aguarda pagamento (status ${order.status})`);
-    }
-
-    const now = this.now();
-    await tx
-      .update(payments)
-      .set({
-        ...change.patch,
-        status: target,
-        paidAt: target === 'SUCCEEDED' ? now : payment.paidAt,
-        updatedAt: now,
-      })
-      .where(eq(payments.id, payment.id));
-
-    if (target === 'SUCCEEDED') {
-      await tx.update(orders).set({ status: 'PAID', paidAt: now, updatedAt: now }).where(eq(orders.id, order.id));
-    } else if (target === 'REFUNDED' && order.status === 'PAID') {
-      await tx.update(orders).set({ status: 'REFUNDED', updatedAt: now }).where(eq(orders.id, order.id));
-    }
-
-    this.logger.info(
-      { paymentId: payment.id, orderId: order.id, from: payment.status, to: target, source: change.source },
-      'status do pagamento alterado',
-    );
-    return finish('applied');
-  }
-
-  /**
-   * Registra um evento recusado e marca o pagamento para revisão. O motivo entra
-   * na chave: assim um aviso com dados errados não ocupa o lugar do aviso
-   * correto, que seria descartado como repetido.
-   */
-  private async rejectEvent(
-    paymentId: string,
-    source: EventSource,
-    dedupeKey: string,
-    providerStatus: string,
-    payload: unknown,
-    note: string,
-  ): Promise<ChangeOutcome> {
-    const inserted = await this.db
-      .insert(paymentEvents)
-      .values({
-        paymentId,
-        source,
-        dedupeKey: `${dedupeKey}:rejected:${note}`,
-        providerStatus,
-        outcome: 'rejected',
-        note,
-        payload: payload ?? null,
-      })
-      .onConflictDoNothing({ target: paymentEvents.dedupeKey })
-      .returning({ id: paymentEvents.id });
-    if (inserted.length === 0) return 'duplicate';
-
-    await this.db.update(payments).set({ needsReview: true, updatedAt: this.now() }).where(eq(payments.id, paymentId));
-    this.logger.warn({ paymentId, source, providerStatus, note }, 'evento de pagamento recusado');
-    return 'rejected';
   }
 }
 

@@ -17,7 +17,7 @@ docker compose -f docker-compose.yml -f docker-compose.demo.yml up --build
 
 Loja em http://localhost:5173, painel em http://localhost:5173/admin (`admin@emporiocajui.test`, senha `demonstracao`) e API documentada em http://localhost:3333/docs.
 
-**Por onde começar a ler o código:** [`payments.service.ts`](backend/src/modules/payments/payments.service.ts) (regras de pagamento), [`state-machine.ts`](backend/src/modules/payments/state-machine.ts) (transições) e [`docs/decisoes.md`](docs/decisoes.md) (por que é assim e o que se perde com cada escolha).
+**Por onde começar a ler o código:** [`payments.service.ts`](backend/src/modules/payments/payments.service.ts) (regras de pagamento), [`payment-ledger.ts`](backend/src/modules/payments/payment-ledger.ts) (mudança de status), [`state-machine.ts`](backend/src/modules/payments/state-machine.ts) (transições) e [`docs/decisoes.md`](docs/decisoes.md) (por que é assim e o que se perde com cada escolha).
 
 ## Sumário
 
@@ -49,6 +49,7 @@ backend/src/
 ├── modules/     regras: products, orders, payments, auth, admin
 │   └── payments/
 │       ├── payments.service.ts   cobrança, confirmação, cancelamento e reconciliação
+│       ├── payment-ledger.ts     único lugar que muda o status de um pagamento
 │       ├── state-machine.ts      transições permitidas
 │       └── gateway/              uma interface, um arquivo por provedor
 ├── db/          schema, conexão e catálogo inicial (migrations em backend/drizzle)

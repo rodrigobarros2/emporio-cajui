@@ -38,7 +38,7 @@ Registro curto das decisões que mais influenciam o código: o problema, o que f
 
 **Problema.** Webhook, consulta, cancelamento e nova tentativa podem tentar mudar o mesmo pagamento ao mesmo tempo e fora de ordem.
 
-**Escolha.** As transições permitidas estão em uma tabela (`state-machine.ts`) e uma única função muda status (`changeStatusInTx`). Ela registra o evento, trava pedido e pagamento, confere a transição e atualiza os dois na mesma transação. Estados finais não voltam atrás.
+**Escolha.** As transições permitidas estão em uma tabela (`state-machine.ts`) e uma única função muda status (`changeStatusInTx`, em `payment-ledger.ts`). Ela registra o evento, trava pedido e pagamento, confere a transição e atualiza os dois na mesma transação. Estados finais não voltam atrás.
 
 **Caso difícil.** O cliente cancela e paga o PIX quase ao mesmo tempo. A loja consulta e encerra a cobrança na gateway antes de cancelar o pedido; se o dinheiro já entrou, vale o pagamento. Se ele só aparecer depois, o pedido não é reaberto, porque a loja já o deu como encerrado, mas o dinheiro também não some: o pagamento recebe `needs_review`, aparece no painel e gera um log de erro.
 
