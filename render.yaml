@@ -1,37 +1,44 @@
-# Hospedagem gratuita: loja e API no Render, banco PostgreSQL no Neon.
-# Passo a passo em deploy/render/README.md.
+# Demonstração gratuita no Render: loja, API e PostgreSQL, sem nenhuma chave para colar.
+# O pagamento é SIMULADO (gateway mock). Passo a passo em deploy/render/README.md.
+databases:
+  - name: emporio-cajui-db
+    plan: free
+    region: ohio
+    postgresMajorVersion: "16"
+    # Sem acesso pela internet: só a API, pela rede interna.
+    ipAllowList: []
+
 services:
   - type: web
     name: emporio-cajui
     runtime: docker
     plan: free
-    # A mesma região do banco no Neon (AWS us-east-2).
     region: ohio
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /health/live
+    healthCheckPath: /health
     autoDeployTrigger: checksPass
     envVars:
-      # sync: false = o Render pede o valor na criação; ele nunca fica no repositório.
       - key: DATABASE_URL
-        sync: false
-      - key: JUNTOSEFAZ_TOKEN
-        sync: false
+        fromDatabase:
+          name: emporio-cajui-db
+          property: connectionString
+      # Geradas pelo Render; ficam na aba Environment e nunca no repositório.
       - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_PASSWORD
         generateValue: true
       - key: ADMIN_EMAIL
         value: admin@emporiocajui.test
-      # Gerada pelo Render; dá para ver em Environment.
-      - key: ADMIN_PASSWORD
-        generateValue: true
+      # A API recusa a gateway simulada com NODE_ENV=production, para ninguém usá-la
+      # em uma loja de verdade. Esta é uma demonstração, como docker-compose.demo.yml.
+      - key: NODE_ENV
+        value: development
       - key: PAYMENT_PROVIDER
-        value: juntosefaz
+        value: mock
       - key: FRONTEND_URL
         value: https://emporio-cajui.onrender.com
       - key: PUBLIC_API_URL
         value: https://emporio-cajui.onrender.com
       - key: TRUST_PROXY_HOPS
         value: "1"
-      # Mais espaçada que o padrão, para o banco conseguir suspender entre as rodadas.
-      - key: RECONCILE_INTERVAL_SECONDS
-        value: "600"

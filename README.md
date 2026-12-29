@@ -31,7 +31,7 @@ Loja em http://localhost:5173, painel em http://localhost:5173/admin (`admin@emp
 | Frontend | React 19 + Vite + Tailwind CSS 4 | TanStack Query cuida de cache e atualização do pagamento; React Hook Form valida o checkout. |
 | Autenticação | JWT + scrypt | Token de 2 horas para o painel; senha guardada só como hash. |
 | Testes | Vitest + PGlite + Testing Library | A API inteira roda nos testes sobre um Postgres em memória, sem Docker. |
-| Infra | Docker Compose + GitHub Actions + Render e Neon (antes, AWS) | Um comando sobe tudo; a CI roda tipos, testes e build. |
+| Infra | Docker Compose + GitHub Actions + Render (antes, AWS) | Um comando sobe tudo; a CI roda tipos, testes e build. |
 
 ## Arquitetura
 
@@ -181,7 +181,7 @@ Como a documentação pede só dados fictícios, nome, CPF, e-mail e telefone **
 
 | Método | Rota | Descrição |
 | --- | --- | --- |
-| `GET` | `/health` | Verifica API e banco. `/health/live` verifica só a API. |
+| `GET` | `/health` | Verifica API e banco. |
 | `GET` | `/api/products` | Lista produtos. Query: `search`, `category`, `page`, `pageSize`. |
 | `GET` | `/api/products/:id` | Detalhe de um produto. |
 | `POST` | `/api/orders` | Cria um pedido. Header opcional `Idempotency-Key`. |

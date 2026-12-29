@@ -14,7 +14,7 @@ export type DbOrTx = Pick<Db, 'select' | 'insert' | 'update' | 'delete' | 'execu
 
 export function createDatabase(connectionString: string): { db: Db; close: () => Promise<void> } {
   const pool = new pg.Pool({ connectionString, max: 10 });
-  // Um banco que suspende por ociosidade derruba conexões paradas. Sem este ouvinte, o
+  // Um banco que reinicia ou entra em manutenção derruba conexões paradas. Sem este ouvinte, o
   // evento encerraria o processo; com ele, o pool abre outra conexão na próxima consulta.
   pool.on('error', (error) => console.error('conexão ociosa com o banco encerrada:', error.message));
   const db = drizzle(pool, { schema }) as unknown as Db;
