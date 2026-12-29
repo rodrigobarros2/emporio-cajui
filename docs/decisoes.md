@@ -27,7 +27,7 @@ Registro curto das decisões que mais influenciam o código: o problema, o que f
 
 **Problema.** Regra de pagamento misturada com detalhes de um provedor é difícil de testar e de trocar.
 
-**Escolha.** O serviço de pagamentos conhece só a interface `PaymentGateway` (`gateway/types.ts`): criar cobrança e consultar cobrança. Cada implementação cuida do próprio protocolo e **traduz os próprios status** para os nossos. A máquina de estados não sabe o que é um `RISK_CONTROLLING`. Há duas integrações, Pagsmile e Juntos Se Faz, e a segunda entrou sem mudar a máquina de estados. Simular um resultado é uma capacidade opcional (`simulate?`): sem ela, a rota de simulação nem existe.
+**Escolha.** O serviço de pagamentos conhece só a interface `PaymentGateway` (`gateway/types.ts`): criar cobrança e consultar cobrança. Cada implementação cuida do próprio protocolo e **traduz os próprios status** para os nossos. A máquina de estados não sabe o que é um `RISK_CONTROLLING`. Há duas integrações, Juntos Se Faz (a que a loja usa) e Pagsmile, e a troca entre elas não muda a máquina de estados. Simular um resultado é uma capacidade opcional (`simulate?`): sem ela, a rota de simulação nem existe.
 
 **O que se perde.** A interface cobre só o que a loja usa. O webhook ainda é específico da Pagsmile (`handleNotification`), porque formato e assinatura mudam muito entre provedores; com uma segunda gateway que envie webhooks, ele também viraria parte da interface.
 
@@ -47,7 +47,9 @@ Registro curto das decisões que mais influenciam o código: o problema, o que f
 
 **Problema.** Webhook pode se perder (queda, deploy, `localhost`). Só consultar a gateway é lento e gera tráfego.
 
-**Escolha.** O webhook é o caminho rápido. A reconciliação é a garantia: a tela do pedido consulta enquanto está aberta e, no servidor, `payments/reconciler.ts` confere as cobranças em aberto. A cada minuto na primeira hora, a cada 30 minutos depois, por até 3 dias. Cobranças canceladas na loja também são conferidas, porque a gateway não sabe do cancelamento.
+**Escolha.** O webhook é o caminho rápido. A reconciliação é a garantia: a tela do pedido consulta enquanto está aberta e, no servidor, `payments/reconciler.ts` confere as cobranças em aberto. A cada minuto na primeira hora, a cada 30 minutos depois, por até 3 dias. Cobranças canceladas ou expiradas na loja também são conferidas, porque a gateway não sabe disso.
+
+**Validade do PIX.** O prazo fica gravado na cobrança (`expires_at`) e é a mesma reconciliação que a encerra, sempre depois de consultar a gateway. Expirar só pelo relógio seria mais simples, mas recusaria quem pagou no último minuto.
 
 **O que se perde.** O agendador roda dentro da API. Com várias instâncias, cada uma faz a sua rodada; a reserva atômica (`last_synced_at`) evita consultas repetidas ao mesmo pagamento em poucos segundos e a deduplicação de eventos protege o resultado.
 
