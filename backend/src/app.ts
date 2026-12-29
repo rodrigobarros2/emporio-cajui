@@ -38,6 +38,8 @@ export interface AppOptions {
 export interface BuiltApp {
   app: Express;
   logger: Logger;
+  /** Exposto para a reconciliação periódica iniciada em server.ts. */
+  payments: PaymentsService;
 }
 
 const API_PREFIX = '/api';
@@ -256,5 +258,5 @@ export function buildApp(options: AppOptions): BuiltApp {
   };
   app.use(errorHandler);
 
-  return { app, logger };
+  return { app, logger, payments };
 }

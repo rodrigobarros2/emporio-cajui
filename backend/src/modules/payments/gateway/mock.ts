@@ -48,7 +48,11 @@ export class MockGateway implements PaymentGateway {
 
   async getCharge(outTradeNo: string): Promise<ChargeSnapshot> {
     const charge = this.charges.get(outTradeNo);
-    if (!charge) throw new GatewayError('A gateway recusou a operação: trade not exist.', 'trade-not-exist');
+    if (!charge) {
+      // O mock vive em memória: depois de reiniciar a API, cobranças antigas
+      // somem. Tratá-las como expiradas deixa a pessoa gerar um novo PIX.
+      return { providerTradeNo: null, providerStatus: 'EXPIRED', amountCents: null, raw: { note: 'cobrança perdida ao reiniciar o mock' } };
+    }
     return {
       providerTradeNo: charge.tradeNo,
       providerStatus: charge.status,

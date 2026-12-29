@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db, DbOrTx } from '../../db/client.js';
 import {
@@ -54,6 +54,19 @@ const INITIATED_GRACE_MS = 30_000;
 /** Intervalo mínimo entre duas consultas à gateway para o mesmo pagamento. */
 const SYNC_THROTTLE_MS = 5_000;
 
+const MINUTE_MS = 60_000;
+/**
+ * Ritmo da reconciliação automática: na primeira hora, quando quase todo PIX é
+ * pago, confere a cada minuto; depois, a cada 30 minutos, até 3 dias.
+ */
+const RECONCILE = {
+  recentAgeMs: 60 * MINUTE_MS,
+  recentEveryMs: MINUTE_MS,
+  laterEveryMs: 30 * MINUTE_MS,
+  maxAgeMs: 3 * 24 * 60 * MINUTE_MS,
+  batchSize: 20,
+} as const;
+
 export class PaymentsService {
   private readonly db: Db;
   private readonly gateway: PaymentGateway;
@@ -91,11 +104,8 @@ export class PaymentsService {
    * também contra duas requisições simultâneas.
    */
   async startPayment(orderId: string): Promise<{ payment: Payment; created: boolean }> {
-    const [order] = await this.db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-    if (!order) throw notFound('Pedido');
-    if (order.status !== 'AWAITING_PAYMENT') {
-      throw conflict('ORDER_NOT_PAYABLE', 'Este pedido não está aguardando pagamento.', { status: order.status });
-    }
+    const [current] = await this.db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    assertPayable(current);
 
     const active = await this.findActivePayment(orderId);
     if (active) {
@@ -107,15 +117,23 @@ export class PaymentsService {
     // out_trade_no = id do pagamento sem hifens (32 caracteres; a gateway aceita até 64).
     const outTradeNo = paymentId.replaceAll('-', '');
 
+    let order: Order;
     try {
-      await this.db.insert(payments).values({
-        id: paymentId,
-        orderId,
-        provider: this.gateway.name,
-        method: 'PIX',
-        status: 'INITIATED',
-        amountCents: order.totalCents,
-        outTradeNo,
+      order = await this.db.transaction(async (tx) => {
+        // Confere de novo com o pedido travado: ele pode ter sido cancelado ou
+        // pago entre a leitura acima e este ponto.
+        const [locked] = await tx.select().from(orders).where(eq(orders.id, orderId)).for('update');
+        assertPayable(locked);
+        await tx.insert(payments).values({
+          id: paymentId,
+          orderId,
+          provider: this.gateway.name,
+          method: 'PIX',
+          status: 'INITIATED',
+          amountCents: locked.totalCents,
+          outTradeNo,
+        });
+        return locked;
       });
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
@@ -185,11 +203,19 @@ export class PaymentsService {
     const worthChecking = isActive(payment.status) || payment.status === 'CANCELED';
     if (!worthChecking || payment.status === 'INITIATED') return payment;
 
-    const lastSync = payment.lastSyncedAt?.getTime() ?? 0;
-    if (!options.force && this.now().getTime() - lastSync < SYNC_THROTTLE_MS) return payment;
+    // Reserva a consulta em um único UPDATE, antes de chamar a gateway: de várias
+    // requisições simultâneas só uma consulta, e uma gateway com erro também
+    // respeita o intervalo.
+    const now = this.now();
+    const due = or(isNull(payments.lastSyncedAt), lt(payments.lastSyncedAt, new Date(now.getTime() - SYNC_THROTTLE_MS)));
+    const claimed = await this.db
+      .update(payments)
+      .set({ lastSyncedAt: now })
+      .where(and(eq(payments.id, paymentId), options.force ? undefined : due))
+      .returning({ id: payments.id });
+    if (claimed.length === 0) return payment;
 
     const snapshot = await this.gateway.getCharge(payment.outTradeNo);
-    await this.db.update(payments).set({ lastSyncedAt: this.now() }).where(eq(payments.id, paymentId));
 
     const target = mapProviderStatus(snapshot.providerStatus);
     // PENDING nunca vem de uma consulta: quem chega aqui já está PENDING ou encerrado.
@@ -211,6 +237,56 @@ export class PaymentsService {
       patch: target === 'FAILED' ? { failureReason: 'Pagamento recusado pela gateway.' } : undefined,
     });
     return this.getPayment(paymentId);
+  }
+
+  /**
+   * Reconciliação automática, chamada de tempos em tempos (ver reconciler.ts).
+   * Cobre quem pagou e fechou a página quando o webhook também não chegou.
+   *
+   * Cobranças canceladas aqui continuam sendo conferidas: a gateway não sabe do
+   * cancelamento e o PIX ainda pode ser pago.
+   */
+  async reconcile(): Promise<{ checked: number; failed: number }> {
+    const now = this.now().getTime();
+    const ago = (ms: number) => new Date(now - ms);
+
+    const abandoned = await this.db
+      .select()
+      .from(payments)
+      .where(and(eq(payments.status, 'INITIATED'), lt(payments.createdAt, ago(INITIATED_GRACE_MS))))
+      .limit(RECONCILE.batchSize);
+    for (const payment of abandoned) await this.markAbandoned(payment);
+
+    const notCheckedFor = (ms: number) => or(isNull(payments.lastSyncedAt), lt(payments.lastSyncedAt, ago(ms)));
+    const due = await this.db
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.provider, this.gateway.name),
+          isNotNull(payments.providerTradeNo),
+          or(eq(payments.status, 'PENDING'), and(eq(payments.status, 'CANCELED'), eq(payments.needsReview, false))),
+          gt(payments.createdAt, ago(RECONCILE.maxAgeMs)),
+          or(
+            and(gt(payments.createdAt, ago(RECONCILE.recentAgeMs)), notCheckedFor(RECONCILE.recentEveryMs)),
+            notCheckedFor(RECONCILE.laterEveryMs),
+          ),
+        ),
+      )
+      .orderBy(sql`${payments.lastSyncedAt} asc nulls first`, asc(payments.createdAt))
+      .limit(RECONCILE.batchSize);
+
+    let failed = 0;
+    for (const { id } of due) {
+      try {
+        await this.syncPayment(id);
+      } catch (error) {
+        // Uma cobrança com problema não impede a conferência das outras.
+        failed += 1;
+        this.logger.warn({ err: error, paymentId: id }, 'reconciliação: falha ao consultar a gateway');
+      }
+    }
+    return { checked: due.length, failed };
   }
 
   /**
@@ -259,7 +335,11 @@ export class PaymentsService {
       dedupeKey,
       providerStatus: notification.trade_status,
       payload: toAuditPayload(notification),
-      patch: target === 'FAILED' ? { failureReason: 'Pagamento recusado pela gateway.' } : undefined,
+      patch: {
+        // O webhook pode chegar antes da resposta da criação da cobrança.
+        providerTradeNo: notification.trade_no,
+        ...(target === 'FAILED' ? { failureReason: 'Pagamento recusado pela gateway.' } : {}),
+      },
     });
   }
 
@@ -335,14 +415,18 @@ export class PaymentsService {
     if (age < INITIATED_GRACE_MS) {
       throw conflict('PAYMENT_IN_PROGRESS', 'Já existe um pagamento sendo iniciado para este pedido. Tente de novo em instantes.');
     }
-    await this.changeStatus({
-      paymentId: active.id,
+    await this.markAbandoned(active);
+    return null;
+  }
+
+  private markAbandoned(payment: Payment): Promise<ChangeOutcome> {
+    return this.changeStatus({
+      paymentId: payment.id,
       target: 'FAILED',
       source: 'system',
-      dedupeKey: `system:${active.id}:abandoned`,
+      dedupeKey: `system:${payment.id}:abandoned`,
       patch: { failureReason: 'A criação da cobrança não foi concluída.' },
     });
-    return null;
   }
 
   private changeStatus(change: StatusChange): Promise<ChangeOutcome> {
@@ -457,6 +541,13 @@ export class PaymentsService {
     await this.db.update(payments).set({ needsReview: true, updatedAt: this.now() }).where(eq(payments.id, paymentId));
     this.logger.warn({ paymentId, source, providerStatus, note }, 'evento de pagamento recusado');
     return 'rejected';
+  }
+}
+
+function assertPayable(order: Order | undefined): asserts order is Order {
+  if (!order) throw notFound('Pedido');
+  if (order.status !== 'AWAITING_PAYMENT') {
+    throw conflict('ORDER_NOT_PAYABLE', 'Este pedido não está aguardando pagamento.', { status: order.status });
   }
 }
 

@@ -46,6 +46,8 @@ const envSchema = z
     PAGSMILE_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
     /** Diferença máxima aceita entre o timestamp do webhook e o relógio do servidor. */
     WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().positive().default(300),
+    /** Intervalo da reconciliação automática de pagamentos em aberto. 0 desliga. */
+    RECONCILE_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(60),
   })
   .superRefine((env, ctx) => {
     if (env.PAYMENT_PROVIDER !== 'pagsmile') return;
