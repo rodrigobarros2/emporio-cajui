@@ -29,8 +29,6 @@
   body {
     @apply bg-folha font-sans text-tinta antialiased;
     min-height: 100dvh;
-    /* A faixa de abertura sangra até as bordas (100vw); evita rolagem lateral. */
-    overflow-x: clip;
   }
 
   h1,
@@ -116,4 +114,14 @@
   .girando {
     animation: none;
   }
+}
+
+/*
+ * Faixa colorida que vai até as bordas da janela sem sair do alinhamento do
+ * conteúdo. O recorte limita a sombra na vertical e não cria rolagem lateral,
+ * ao contrário de 100vw, que inclui a largura da barra de rolagem.
+ */
+.faixa {
+  box-shadow: 0 0 0 100vmax var(--color-carnauba);
+  clip-path: inset(0 -100vmax);
 }

@@ -38,8 +38,8 @@ export function HomePage() {
 
   return (
     <>
-      <section className="mx-[calc(50%-50vw)] bg-carnauba px-4 pb-10 pt-8 text-white sm:pb-14 sm:pt-12">
-        <div className="mx-auto max-w-6xl">
+      <section className="faixa bg-carnauba pb-10 pt-8 text-white sm:pb-14 sm:pt-12">
+        <div>
           <h1 className="max-w-2xl text-4xl font-extrabold leading-[1.05] sm:text-6xl">Sabores do Piauí, da roça para a sua mesa</h1>
           <p className="mt-4 max-w-xl text-lg text-white/85">
             Cajuína, castanha, doce de buriti e outras delícias de pequenos produtores. Pague com PIX e acompanhe seu
