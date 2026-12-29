@@ -1,0 +1,56 @@
+# Publicação na AWS
+
+```
+Navegador ──HTTPS──► EC2 (t3.small)                         RDS PostgreSQL 16
+                     Caddy ─┬─ /            → web (nginx)    (sem acesso público)
+                            └─ /api, /docs  → api (Express) ──TLS──► ▲
+                                               │
+                                               ├─ logs ──► CloudWatch
+                                               └─ PIX ───► Juntos Se Faz (staging)
+Secrets Manager: senha do banco, senha do painel e token da gateway
+```
+
+| Arquivo | O que faz |
+| --- | --- |
+| [`stack.yml`](stack.yml) | Cria tudo na AWS (CloudFormation): rede, servidor, banco, segredos, permissões e logs. |
+| [`setup.sh`](setup.sh) | Roda uma vez no servidor: instala o Docker, busca os segredos, faz o build e sobe a loja. |
+| [`docker-compose.yml`](docker-compose.yml) | API, frontend e proxy. O banco fica fora, no RDS. |
+| [`Caddyfile`](Caddyfile) | HTTPS automático e divisão entre loja e API no mesmo endereço. |
+
+## Custo estimado
+
+Região `us-east-1`, preços de tabela de dezembro de 2026, 730 horas por mês, sem impostos nem créditos.
+
+| Item | US$/mês |
+| --- | --- |
+| EC2 t3.small | 15,18 |
+| RDS db.t4g.micro | 11,68 |
+| Disco do banco (20 GB) | 2,30 |
+| IPv4 público | 3,65 |
+| Disco do servidor (16 GB) | 1,28 |
+| Secrets Manager (3 segredos) | 1,20 |
+| **Total** | **≈ 35** |
+
+A cobrança é por hora de uso, cerca de US$ 1,16 por dia, e para quando a stack é apagada.
+
+## Publicar
+
+1. Entre no [console da AWS](https://console.aws.amazon.com/) e escolha a região **N. Virginia (us-east-1)**.
+2. Baixe o [`stack.yml`](https://raw.githubusercontent.com/rodrigobarros2/emporio-cajui/main/deploy/aws/stack.yml) (botão direito, "Salvar link como").
+3. Abra [CloudFormation > Create stack](https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/create), escolha **Upload a template file** e envie o arquivo.
+4. Em **Stack name**, use `emporio-cajui`. Em **GatewayToken**, cole o valor de `JUNTOSEFAZ_TOKEN` do seu `backend/.env`. O campo não mostra o que foi digitado.
+5. Avance, marque **I acknowledge that AWS CloudFormation might create IAM resources** e confirme.
+6. Espere `CREATE_COMPLETE`. A stack só chega nesse estado depois que a loja responde em HTTPS. O banco e o build são as partes demoradas.
+7. Na aba **Outputs** estão o endereço da loja e o link da senha do painel (**Retrieve secret value**).
+
+Se a criação falhar, a aba **Events** mostra o motivo na primeira linha vermelha.
+
+## Operar
+
+- **Terminal do servidor:** EC2 > Instances > `emporio-cajui` > Connect > Session Manager. Não há porta SSH aberta.
+- **Atualizar para a versão da `main`:**
+  ```bash
+  cd /opt/emporio-cajui && sudo git pull && cd deploy/aws && sudo docker compose up -d --build
+  ```
+- **Logs da API:** CloudWatch > Log groups (nome na aba **Outputs**).
+- **Encerrar e parar o custo:** CloudFormation > `emporio-cajui` > Delete. Isso apaga também o banco e os pedidos.

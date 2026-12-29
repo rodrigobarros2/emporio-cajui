@@ -522,4 +522,4 @@ Usei IA neste projeto e descrevo aqui como.
 ## Links
 
 - Repositório: https://github.com/rodrigobarros2/emporio-cajui
-- Deploy: não publicado. A aplicação roda localmente com Docker Compose, como descrito em [Como rodar](#como-rodar)
+- Deploy: configuração pronta para AWS (EC2, RDS e CloudWatch) em [`deploy/aws`](deploy/aws/README.md), ainda não publicada. A aplicação roda localmente com Docker Compose, como descrito em [Como rodar](#como-rodar)

@@ -1,0 +1,176 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Emporio Cajui - loja de demonstracao (EC2 + RDS PostgreSQL + HTTPS)
+
+Parameters:
+  GatewayToken:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+    AllowedPattern: "[^'\\s]+"
+    ConstraintDescription: cole o token sem espacos nem aspas
+    Description: Token de STAGING da Juntos Se Faz (JUNTOSEFAZ_TOKEN do seu backend/.env)
+  AdminEmail:
+    Type: String
+    Default: admin@emporiocajui.test
+    AllowedPattern: "[^@\\s']+@[^@\\s']+\\.[^@\\s']+"
+    Description: E-mail de login do painel administrativo
+  GitRef:
+    Type: String
+    Default: main
+    AllowedPattern: "[A-Za-z0-9._/-]+"
+    Description: Branch do repositorio a publicar
+  UbuntuAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: Nao altere. Imagem oficial do Ubuntu 24.04
+
+Resources:
+  # --- Segredos: gerados pela AWS ou digitados na criacao, nunca no repositorio ---
+  DbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Emporio Cajui - senha do banco
+      GenerateSecretString: { PasswordLength: 32, ExcludePunctuation: true }
+  AdminSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Emporio Cajui - senha do painel administrativo
+      GenerateSecretString: { PasswordLength: 20, ExcludePunctuation: true }
+  GatewaySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Emporio Cajui - token de staging da Juntos Se Faz
+      SecretString: !Ref GatewayToken
+
+  # --- Rede: a internet so chega nas portas 80 e 443; o banco so aceita o servidor ---
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Emporio Cajui - HTTP e HTTPS publicos, sem SSH
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Emporio Cajui - PostgreSQL acessivel apenas pelo servidor
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !GetAtt WebSecurityGroup.GroupId
+
+  # --- Banco ---
+  Database:
+    Type: AWS::RDS::DBInstance
+    # Demonstracao: apagar a stack apaga tudo e encerra o custo.
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: "16"
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: "20"
+      StorageType: gp3
+      StorageEncrypted: true
+      DBName: cajui
+      MasterUsername: cajui
+      MasterUserPassword: !Sub "{{resolve:secretsmanager:${DbSecret}}}"
+      VPCSecurityGroups: [!GetAtt DbSecurityGroup.GroupId]
+      PubliclyAccessible: false
+      # Contas no plano gratuito nao aceitam retencao maior.
+      BackupRetentionPeriod: 1
+
+  # --- Servidor ---
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      RetentionInDays: 30
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # Terminal pelo console da AWS (Session Manager), sem porta 22 nem chave.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      Policies:
+        - PolicyName: emporio-cajui
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: [!Ref DbSecret, !Ref AdminSecret, !Ref GatewaySecret]
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt LogGroup.Arn
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ServerRole]
+  PublicIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref UbuntuAmi
+      InstanceType: t3.small
+      # Sem isto, uso alto de CPU geraria cobranca extra.
+      CreditSpecification: { CPUCredits: standard }
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      IamInstanceProfile: !Ref ServerProfile
+      SecurityGroupIds: [!GetAtt WebSecurityGroup.GroupId]
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1 }
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: { VolumeSize: 16, VolumeType: gp3, Encrypted: true }
+      Tags:
+        - { Key: Name, Value: emporio-cajui }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          export AWS_REGION='${AWS::Region}' PUBLIC_IP='${PublicIp}' LOG_GROUP='${LogGroup}'
+          export DB_HOST='${Database.Endpoint.Address}' ADMIN_EMAIL='${AdminEmail}'
+          export DB_SECRET='${DbSecret}' ADMIN_SECRET='${AdminSecret}' GATEWAY_SECRET='${GatewaySecret}'
+          log=/var/log/emporio-cajui-setup.log
+          if git clone --branch '${GitRef}' https://github.com/rodrigobarros2/emporio-cajui.git /opt/emporio-cajui > $log 2>&1 &&
+            /opt/emporio-cajui/deploy/aws/setup.sh >> $log 2>&1
+          then status=SUCCESS; else status=FAILURE; fi
+          reason=$(tail -n 5 $log | tr '\n' ' ' | tr -cd '[:alnum:] .,:/_=-' | tail -c 400)
+          curl -s --retry 5 -X PUT -H 'Content-Type:' '${SetupHandle}' --data-binary \
+            "{\"Status\":\"$status\",\"UniqueId\":\"setup\",\"Data\":\"setup\",\"Reason\":\"$reason\"}"
+  PublicIpAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt PublicIp.AllocationId
+      InstanceId: !Ref Server
+  # A stack so fica verde quando a loja responde em HTTPS.
+  SetupHandle:
+    Type: AWS::CloudFormation::WaitConditionHandle
+  SetupDone:
+    Type: AWS::CloudFormation::WaitCondition
+    DependsOn: PublicIpAssociation
+    Properties:
+      Handle: !Ref SetupHandle
+      Timeout: "2400"
+
+Outputs:
+  Loja:
+    Value: !Sub
+      - "https://emporio-cajui.${Host}.sslip.io"
+      - { Host: !Join ["-", !Split [".", !Ref PublicIp]] }
+  SenhaDoPainel:
+    Description: Abra e clique em Retrieve secret value
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/secretsmanager/secret?name=${AdminSecret}&region=${AWS::Region}"
+  Logs:
+    Description: Grupo de logs da API no CloudWatch
+    Value: !Ref LogGroup
