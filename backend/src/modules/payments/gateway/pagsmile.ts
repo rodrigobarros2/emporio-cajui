@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GatewayError } from '../../../shared/errors.js';
+import { toAuditPayload } from './pagsmile-webhook.js';
 import { centsToDecimalString, decimalStringToCents } from '../../../shared/money.js';
 import type { ChargeSnapshot, CreatePixChargeInput, PaymentGateway, PixCharge } from './types.js';
 
@@ -163,7 +164,7 @@ export class PagsmileGateway implements PaymentGateway {
       providerTradeNo: data.trade_no ?? null,
       providerStatus: data.trade_status,
       amountCents: data.order_amount == null ? null : decimalStringToCents(data.order_amount),
-      raw: data,
+      raw: toAuditPayload(data),
     };
   }
 

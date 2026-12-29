@@ -15,7 +15,7 @@ import {
 import { isUniqueViolation } from '../../shared/db-errors.js';
 import { AppError, GatewayError, conflict, notFound } from '../../shared/errors.js';
 import { decimalStringToCents } from '../../shared/money.js';
-import type { PagsmileNotification } from './gateway/pagsmile-webhook.js';
+import { toAuditPayload, type PagsmileNotification } from './gateway/pagsmile-webhook.js';
 import type { PaymentGateway } from './gateway/types.js';
 import { canTransition, isActive, mapProviderStatus } from './state-machine.js';
 
@@ -231,7 +231,7 @@ export class PaymentsService {
     const isRefundEvent = Boolean(notification.out_request_no);
     const dedupeKey = `webhook:${notification.trade_no}:${notification.trade_status}:${notification.out_request_no ?? ''}`;
     const reject = (note: string) =>
-      this.rejectEvent(payment.id, 'webhook', dedupeKey, notification.trade_status, notification, note);
+      this.rejectEvent(payment.id, 'webhook', dedupeKey, notification.trade_status, toAuditPayload(notification), note);
 
     if (this.deps.expectedAppId && notification.app_id && notification.app_id !== this.deps.expectedAppId) {
       return reject('app_id não corresponde ao desta loja');
@@ -258,7 +258,7 @@ export class PaymentsService {
       source: 'webhook',
       dedupeKey,
       providerStatus: notification.trade_status,
-      payload: notification,
+      payload: toAuditPayload(notification),
       patch: target === 'FAILED' ? { failureReason: 'Pagamento recusado pela gateway.' } : undefined,
     });
   }

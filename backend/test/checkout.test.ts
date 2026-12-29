@@ -240,6 +240,23 @@ describe('webhook da gateway', () => {
     expect((await getPayment(payment.id)).status).toBe('PENDING');
   });
 
+  it('não guarda os dados pessoais de quem pagou no histórico de eventos', async () => {
+    const { payment, row } = await orderWithPendingPayment();
+    await sendWebhook(ctx.app, {
+      ...successNotification(row),
+      channel_tracking_id: 'E123',
+      user: { identify: { type: 'CPF', number: '52998224725' }, phone: '89999991234' },
+      payer: { account: { number: '000123' }, bank: { bank_name: 'Banco X' } },
+    });
+
+    const events = await ctx.db.select().from(paymentEvents).where(eq(paymentEvents.paymentId, payment.id));
+    const webhook = events.find((event) => event.source === 'webhook')!;
+    expect(webhook.outcome).toBe('applied');
+    expect(webhook.payload).toMatchObject({ trade_status: 'SUCCESS', channel_tracking_id: 'E123' });
+    expect(webhook.payload).not.toHaveProperty('user');
+    expect(webhook.payload).not.toHaveProperty('payer');
+  });
+
   it('não aprova quando o valor notificado difere do pedido', async () => {
     const { order, payment, row } = await orderWithPendingPayment();
     const response = await sendWebhook(ctx.app, { ...successNotification(row), amount: '0.01' });

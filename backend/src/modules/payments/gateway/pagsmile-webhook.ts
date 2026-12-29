@@ -57,7 +57,7 @@ export function verifyPagsmileSignature(params: {
   return { valid: true };
 }
 
-/** Campos da notificação que usamos. O restante do payload é guardado como veio. */
+/** Campos da notificação que usamos. Os demais são aceitos, mas não são gravados. */
 export const pagsmileNotificationSchema = z.looseObject({
   trade_no: z.string().min(1),
   out_trade_no: z.string().min(1),
@@ -72,3 +72,28 @@ export const pagsmileNotificationSchema = z.looseObject({
 });
 
 export type PagsmileNotification = z.infer<typeof pagsmileNotificationSchema>;
+
+/** Campos operacionais guardados no histórico de eventos. */
+const AUDIT_FIELDS = [
+  'trade_no',
+  'out_trade_no',
+  'out_request_no',
+  'app_id',
+  'trade_status',
+  'amount',
+  'order_amount',
+  'currency',
+  'order_currency',
+  'method',
+  'timestamp',
+  'channel_tracking_id', // identificador fim a fim (E2E) do PIX, útil para conciliar com o banco
+] as const;
+
+/**
+ * Reduz uma resposta ou notificação da Pagsmile ao que interessa para auditoria.
+ * As notificações de PIX trazem CPF, telefone e conta bancária de quem pagou;
+ * a loja não precisa desses dados, então eles não são guardados.
+ */
+export function toAuditPayload(payload: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(AUDIT_FIELDS.filter((field) => payload[field] != null).map((field) => [field, payload[field]]));
+}
