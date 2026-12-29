@@ -14,10 +14,20 @@ const envSchema = z
 
     DATABASE_URL: z.string().min(1, 'DATABASE_URL é obrigatória'),
 
-    /** Origem do frontend liberada no CORS. */
-    FRONTEND_URL: z.string().url().default('http://localhost:5173'),
+    /** Origens liberadas no CORS, separadas por vírgula. A primeira é o endereço da loja. */
+    FRONTEND_URL: z
+      .string()
+      .default('http://localhost:5173')
+      .transform((value) => value.split(',').map((origin) => origin.trim().replace(/\/$/, '')))
+      .pipe(z.array(z.url('cada endereço precisa ser uma URL completa')).min(1)),
     /** URL pública da API, usada para montar a notify_url enviada à gateway. */
     PUBLIC_API_URL: z.string().url().default('http://localhost:3333'),
+    /**
+     * Quantos proxies confiáveis existem na frente da API. Com 0, o header
+     * X-Forwarded-For é ignorado: sem proxy, qualquer cliente poderia forjá-lo
+     * e escapar do limite de requisições por IP.
+     */
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
 
     /** Segredo que assina os tokens do painel administrativo. */
     JWT_SECRET: z.string().min(32, 'JWT_SECRET precisa ter ao menos 32 caracteres'),

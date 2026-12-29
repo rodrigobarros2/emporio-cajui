@@ -109,7 +109,7 @@ export function buildApp(options: AppOptions): BuiltApp {
     gateway,
     logger,
     publicApiUrl: env.PUBLIC_API_URL,
-    frontendUrl: env.FRONTEND_URL.split(',')[0]!.trim(),
+    frontendUrl: env.FRONTEND_URL[0]!,
     expectedAppId: gateway.name === 'pagsmile' ? env.PAGSMILE_APP_ID : undefined,
   });
   const auth = new AuthService(db, env.JWT_SECRET);
@@ -133,8 +133,8 @@ export function buildApp(options: AppOptions): BuiltApp {
 
   const app = express();
   app.disable('x-powered-by');
-  // Atrás de proxy (Docker, load balancer), usa o IP real do cliente no rate limit.
-  app.set('trust proxy', 1);
+  // Atrás de um load balancer, usa o IP real do cliente no limite de requisições.
+  app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
   app.use(pinoHttp({ logger }));
   app.use(
@@ -152,7 +152,7 @@ export function buildApp(options: AppOptions): BuiltApp {
   );
   app.use(
     cors({
-      origin: env.FRONTEND_URL.split(',').map((origin) => origin.trim()),
+      origin: env.FRONTEND_URL,
       methods: ['GET', 'POST', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Idempotency-Key', 'Authorization'],
     }),
@@ -184,7 +184,12 @@ export function buildApp(options: AppOptions): BuiltApp {
   app.use(API_PREFIX, apiRouter);
 
   app.get('/health', async (_req, res) => {
-    await db.execute('select 1');
+    try {
+      await db.execute('select 1');
+    } catch (cause) {
+      logger.error({ err: cause }, 'health check: banco indisponível');
+      throw new AppError(503, 'DATABASE_UNAVAILABLE', 'Banco de dados indisponível.');
+    }
     res.json({ status: 'ok', paymentProvider: gateway.name });
   });
 
@@ -193,7 +198,8 @@ export function buildApp(options: AppOptions): BuiltApp {
     description:
       'API REST de produtos, pedidos e pagamentos PIX (Pagsmile, ambiente sandbox). Valores monetários são sempre inteiros em centavos.',
     version: '1.0.0',
-    serverUrl: env.PUBLIC_API_URL,
+    // Relativo: o "Try it out" chama a mesma origem em que a página foi aberta.
+    serverUrl: '/',
     basePath: API_PREFIX,
   });
   app.get('/docs/json', (_req, res) => {

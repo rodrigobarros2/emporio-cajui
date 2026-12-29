@@ -138,6 +138,12 @@ describe('configuração', () => {
     expect(() => loadEnv({ ...base, PAYMENT_PROVIDER: 'mock', JWT_SECRET: 'curto' })).toThrow(/JWT_SECRET/);
   });
 
+  it('aceita várias origens separadas por vírgula e recusa endereço incompleto', () => {
+    const env = loadEnv({ ...base, PAYMENT_PROVIDER: 'mock', FRONTEND_URL: 'http://localhost:5173, https://loja.exemplo.com/' });
+    expect(env.FRONTEND_URL).toEqual(['http://localhost:5173', 'https://loja.exemplo.com']);
+    expect(() => loadEnv({ ...base, PAYMENT_PROVIDER: 'mock', FRONTEND_URL: 'http://a.com,loja' })).toThrow(/FRONTEND_URL/);
+  });
+
   it('sobe em modo mock sem credenciais', () => {
     const env = loadEnv({ ...base, PAYMENT_PROVIDER: 'mock' });
     expect(env.PORT).toBe(3333);

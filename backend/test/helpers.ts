@@ -48,7 +48,7 @@ export interface TestContext {
  * Sobe a API inteira sobre um Postgres em memória (PGlite), com as migrations
  * reais e a gateway falsa. Cada arquivo de teste recebe um banco limpo.
  */
-export async function createTestContext(): Promise<TestContext> {
+export async function createTestContext(envOverrides: Record<string, string> = {}): Promise<TestContext> {
   const client = new PGlite();
   const db = drizzle(client, { schema }) as unknown as Db;
   await migrate(drizzle(client), { migrationsFolder: MIGRATIONS_FOLDER });
@@ -62,6 +62,7 @@ export async function createTestContext(): Promise<TestContext> {
     PAYMENT_PROVIDER: 'mock',
     PAGSMILE_APP_ID: APP_ID,
     PAGSMILE_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    ...envOverrides,
   });
   await new AuthService(db, JWT_SECRET).upsertAdmin(ADMIN.email, ADMIN.password);
 
