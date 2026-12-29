@@ -170,6 +170,7 @@ export const api = {
     query.set('pageSize', String(params.pageSize ?? 12));
     return request<ProductList>(`/api/products?${query}`);
   },
+  getProduct: (id: string) => request<Product>(`/api/products/${id}`),
   createOrder: (input: CreateOrderInput, idempotencyKey: string) =>
     post<Order>('/api/orders', input, { 'Idempotency-Key': idempotencyKey }),
   getOrder: (id: string) => request<Order>(`/api/orders/${id}`),
