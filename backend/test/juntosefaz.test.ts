@@ -84,6 +84,15 @@ describe('JuntosSeFazGateway', () => {
     ]);
   });
 
+  it('cancela a cobrança pela ação da API', async () => {
+    const { gateway, calls } = fakeStaging();
+    expect((await gateway.cancel(ref)).status).toBe('CANCELED');
+    expect(calls[0]).toMatchObject({
+      method: 'POST',
+      url: 'https://gateway.exemplo.com/gateway/api/v1/payments/payments_1/cancel',
+    });
+  });
+
   it('traduz erros sem expor o token', async () => {
     const { gateway } = fakeStaging({ create: () => json({ error: 'invalid_token' }, 401) });
     const error = (await gateway.createPixCharge(chargeInput).catch((caught: unknown) => caught)) as GatewayError;

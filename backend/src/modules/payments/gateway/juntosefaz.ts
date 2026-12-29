@@ -111,6 +111,12 @@ export class JuntosSeFazGateway implements PaymentGateway {
     return this.toSnapshot(id, await this.call('GET', `payments/${encodeURIComponent(id)}`));
   }
 
+  async cancel(ref: ChargeRef): Promise<ChargeSnapshot> {
+    const id = requireId(ref);
+    const path = `payments/${encodeURIComponent(id)}/cancel`;
+    return this.toSnapshot(id, await this.call('POST', path, { reason: 'encerrada pela loja' }));
+  }
+
   async simulate(ref: ChargeRef, outcome: SimulatedOutcome): Promise<ChargeSnapshot> {
     const id = requireId(ref);
     const path = `payments/${encodeURIComponent(id)}/${ACTIONS[outcome]}`;

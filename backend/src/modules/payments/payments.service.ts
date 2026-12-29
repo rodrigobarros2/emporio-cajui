@@ -74,7 +74,7 @@ const RECONCILE = {
   batchSize: 20,
 } as const;
 
-/** Encerramentos que partem da loja e que a gateway pode desconhecer. */
+/** Encerramentos que partem da loja e precisam ser comunicados à gateway. */
 const CLOSED_BY_US: readonly PaymentStatus[] = ['CANCELED', 'EXPIRED'];
 
 export class PaymentsService {
@@ -174,7 +174,7 @@ export class PaymentsService {
         },
       });
 
-      await this.changeStatus({
+      const outcome = await this.changeStatus({
         paymentId,
         target: charge.status ?? 'PENDING',
         source: 'system',
@@ -187,6 +187,12 @@ export class PaymentsService {
           payUrl: charge.payUrl,
         },
       });
+      if (outcome === 'rejected') {
+        // O pedido foi cancelado enquanto a gateway criava a cobrança: guarda o id
+        // dela, sem o qual não daria para encerrá-la nem conferi-la depois.
+        await this.db.update(payments).set({ providerTradeNo: charge.providerTradeNo }).where(eq(payments.id, paymentId));
+        await this.closeAtGateway(await this.getPayment(paymentId));
+      }
     } catch (error) {
       const reason = error instanceof GatewayError ? error.message : 'Erro interno ao criar a cobrança.';
       await this.changeStatus({
@@ -231,7 +237,56 @@ export class PaymentsService {
       .returning({ id: payments.id });
     if (claimed.length === 0) return payment;
 
-    return this.expireIfOverdue(await this.applySnapshot(payment, await this.gateway.getCharge(payment), 'sync'));
+    const snapshot = await this.gateway.getCharge(payment);
+    const updated = await this.expireIfOverdue(await this.applySnapshot(payment, snapshot, 'sync'));
+    // Encerrada aqui e ainda aberta lá: pede o encerramento (ou tenta de novo, se já falhou).
+    if (snapshot.status !== 'PENDING' || !CLOSED_BY_US.includes(updated.status)) return updated;
+    await this.closeAtGateway(updated);
+    return this.getPayment(paymentId);
+  }
+
+  /**
+   * Encerra a cobrança também na gateway, para que o código PIX deixe de valer.
+   *
+   * Uma falha não desfaz o encerramento local: a reconciliação tenta de novo
+   * enquanto a gateway não confirmar. A confirmação fica no histórico de eventos e
+   * evita repetir o pedido. Se a gateway responder que a cobrança já foi paga, o
+   * pagamento segue o caminho normal: aprova o pedido ainda aberto ou marca revisão.
+   */
+  private async closeAtGateway(payment: Payment): Promise<void> {
+    if (!this.gateway.cancel || payment.provider !== this.gateway.name || !payment.providerTradeNo) return;
+    const dedupeKey = `system:${payment.id}:closed-at-gateway`;
+    const [confirmed] = await this.db
+      .select({ id: paymentEvents.id })
+      .from(paymentEvents)
+      .where(eq(paymentEvents.dedupeKey, dedupeKey))
+      .limit(1);
+    if (confirmed) return;
+
+    try {
+      const snapshot = await this.gateway.cancel(payment);
+      if (snapshot.status === 'SUCCEEDED') {
+        await this.applySnapshot(payment, snapshot, 'sync');
+        return;
+      }
+      if (snapshot.status !== 'CANCELED' && snapshot.status !== 'EXPIRED' && snapshot.status !== 'FAILED') {
+        throw new GatewayError(`A gateway não confirmou o encerramento: ${snapshot.providerStatus}.`, 'not-closed');
+      }
+      await this.db
+        .insert(paymentEvents)
+        .values({
+          paymentId: payment.id,
+          source: 'system',
+          dedupeKey,
+          providerStatus: snapshot.providerStatus,
+          outcome: 'applied',
+          note: 'cobrança encerrada na gateway',
+          payload: snapshot.raw ?? null,
+        })
+        .onConflictDoNothing({ target: paymentEvents.dedupeKey });
+    } catch (error) {
+      this.logger.warn({ err: error, paymentId: payment.id }, 'a gateway não encerrou a cobrança; a reconciliação tentará de novo');
+    }
   }
 
   private isOverdue(payment: Payment): boolean {
@@ -293,7 +348,8 @@ export class PaymentsService {
    * Cobre quem pagou e fechou a página quando o webhook também não chegou.
    *
    * Também encerra os PIX vencidos. Cobranças canceladas ou expiradas aqui
-   * continuam sendo conferidas: a gateway não sabe disso e o PIX ainda pode ser pago.
+   * continuam sendo conferidas: o encerramento na gateway pode ter falhado, ou o
+   * PIX pode ter sido pago no mesmo instante.
    */
   async reconcile(): Promise<{ checked: number; failed: number }> {
     const now = this.now().getTime();
@@ -408,8 +464,11 @@ export class PaymentsService {
   }
 
   /**
-   * Cancela um pedido que ainda não foi pago. Antes de cancelar, confere com a
-   * gateway se o pagamento não acabou de ser aprovado.
+   * Cancela um pedido que ainda não foi pago, aqui e na gateway.
+   *
+   * A gateway vem primeiro: se ela disser que o dinheiro já entrou, o pedido é
+   * pago e o cancelamento é recusado. Se um aviso de pagamento chegar no meio do
+   * caminho, a transação abaixo encontra o pedido pago e também recusa.
    */
   async cancelOrder(orderId: string): Promise<Order> {
     const [existing] = await this.db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
@@ -419,10 +478,11 @@ export class PaymentsService {
     const active = await this.findActivePayment(orderId);
     if (active?.status === 'PENDING') {
       try {
-        await this.syncPayment(active.id, { force: true });
+        const checked = await this.syncPayment(active.id, { force: true });
+        if (checked.status === 'PENDING') await this.closeAtGateway(checked);
       } catch (error) {
-        // Gateway fora do ar não impede o cancelamento: se um pagamento
-        // aparecer depois, ele fica marcado para revisão (needs_review).
+        // Gateway fora do ar não impede o cancelamento: a reconciliação pede o
+        // encerramento depois e, se um pagamento aparecer, marca para revisão.
         this.logger.warn({ err: error, paymentId: active.id }, 'não foi possível conferir o pagamento antes de cancelar');
       }
     }

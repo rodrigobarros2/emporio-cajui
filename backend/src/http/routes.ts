@@ -133,7 +133,7 @@ export function orderRoutes({ orders, payments, guards }: RouteDeps): RouteDefin
       tags: ['Pedidos'],
       summary: 'Cancela um pedido que ainda não foi pago',
       description:
-        'Antes de cancelar, a API confere com a gateway se o pagamento não acabou de ser aprovado. Cancelar um pedido já cancelado devolve 200.',
+        'Antes de cancelar, a API confere com a gateway se o pagamento não acabou de ser aprovado e pede que ela encerre a cobrança. Cancelar um pedido já cancelado devolve 200.',
       middlewares: [guards.writeLimit],
       params: idParamSchema,
       responses: {

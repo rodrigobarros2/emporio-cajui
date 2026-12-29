@@ -62,6 +62,12 @@ export interface PaymentGateway {
   /** Consulta o estado atual da cobrança direto na gateway. */
   getCharge(ref: ChargeRef): Promise<ChargeSnapshot>;
   /**
+   * Pede à gateway que encerre uma cobrança em aberto. A resposta traz o status
+   * que valeu: se ela já tinha sido paga, vem como aprovada. Opcional, porque nem
+   * toda gateway documenta essa operação.
+   */
+  cancel?(ref: ChargeRef): Promise<ChargeSnapshot>;
+  /**
    * Produz um resultado para uma cobrança de teste. Só existe em gateways cujo
    * PIX não pode ser pago; sem ele, a rota de simulação nem é registrada.
    */

@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { paymentEvents, payments } from '../src/db/schema.js';
+import { GatewayError } from '../src/shared/errors.js';
 import {
   APP_ID,
   createOrder,
@@ -447,6 +448,8 @@ describe('reconciliação pela consulta à gateway', () => {
 });
 
 describe('cancelamento', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it('cancela pedido e cobrança em aberto; repetir é inofensivo', async () => {
     const { order, payment } = await orderWithPendingPayment();
     const response = await ctx.app.inject({ method: 'POST', url: `/api/orders/${order.id}/cancel` });
@@ -486,6 +489,79 @@ describe('cancelamento', () => {
     const [flagged] = await ctx.db.select().from(payments).where(eq(payments.id, payment.id));
     expect(flagged!.status).toBe('CANCELED');
     expect(flagged!.needsReview).toBe(true);
+  });
+
+  const cancel = (orderId: string) => ctx.app.inject({ method: 'POST', url: `/api/orders/${orderId}/cancel` });
+  const chargeStatus = async (row: { outTradeNo: string }) =>
+    (await ctx.gateway.getCharge({ outTradeNo: row.outTradeNo, providerTradeNo: null })).status;
+  /** Deixa a cobrança pronta para ser conferida de novo pela reconciliação. */
+  const reconcileLater = async (id: string) => {
+    await ctx.db.update(payments).set({ lastSyncedAt: new Date(Date.now() - 120_000) }).where(eq(payments.id, id));
+    await ctx.payments.reconcile();
+  };
+
+  it('encerra a cobrança também na gateway, uma única vez', async () => {
+    const { order, payment, row } = await orderWithPendingPayment();
+    const spy = vi.spyOn(ctx.gateway, 'cancel');
+    await cancel(order.id);
+    expect(await chargeStatus(row)).toBe('CANCELED');
+
+    // Mesmo que a gateway volte a dizer "em aberto", como faz um staging sem estado.
+    ctx.gateway.setStatus(row.outTradeNo, 'PROCESSING');
+    await reconcileLater(payment.id);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('se a gateway falha, o pedido é cancelado e a reconciliação encerra a cobrança depois', async () => {
+    const { order, payment, row } = await orderWithPendingPayment();
+    vi.spyOn(ctx.gateway, 'cancel').mockRejectedValueOnce(new GatewayError('A gateway demorou demais.', 'timeout'));
+
+    expect((await cancel(order.id)).json().status).toBe('CANCELED');
+    expect(await chargeStatus(row)).toBe('PENDING');
+
+    await reconcileLater(payment.id);
+    expect(await chargeStatus(row)).toBe('CANCELED');
+    expect(await getPayment(payment.id)).toMatchObject({ status: 'CANCELED' });
+  });
+
+  it('pagamento aprovado na gateway entre a conferência e o cancelamento vence', async () => {
+    const { order, row } = await orderWithPendingPayment();
+    const original = ctx.gateway.cancel.bind(ctx.gateway);
+    vi.spyOn(ctx.gateway, 'cancel').mockImplementationOnce(async (ref) => {
+      ctx.gateway.setStatus(row.outTradeNo, 'SUCCESS');
+      return original(ref);
+    });
+
+    expect((await cancel(order.id)).statusCode).toBe(409);
+    expect((await getOrder(order.id)).status).toBe('PAID');
+  });
+
+  it('aviso de pagamento que chega durante o cancelamento vence', async () => {
+    const { order, row } = await orderWithPendingPayment();
+    const original = ctx.gateway.cancel.bind(ctx.gateway);
+    vi.spyOn(ctx.gateway, 'cancel').mockImplementationOnce(async (ref) => {
+      const snapshot = await original(ref);
+      await sendWebhook(ctx.app, successNotification(row));
+      return snapshot;
+    });
+
+    expect((await cancel(order.id)).statusCode).toBe(409);
+    expect((await getOrder(order.id)).status).toBe('PAID');
+  });
+
+  it('cancelar enquanto a cobrança é criada não deixa um PIX válido para trás', async () => {
+    const orderId = (await createOrder(ctx.app)).response.json().id;
+    const original = ctx.gateway.createPixCharge.bind(ctx.gateway);
+    vi.spyOn(ctx.gateway, 'createPixCharge').mockImplementationOnce(async (input) => {
+      const charge = await original(input);
+      await cancel(orderId);
+      return charge;
+    });
+    await startPayment(ctx.app, orderId);
+
+    const [row] = await ctx.db.select().from(payments).where(eq(payments.orderId, orderId));
+    expect(row).toMatchObject({ status: 'CANCELED', providerTradeNo: expect.any(String) });
+    expect(await chargeStatus(row!)).toBe('CANCELED');
   });
 
   it('não permite pagar um pedido cancelado', async () => {

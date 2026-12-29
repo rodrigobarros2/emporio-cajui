@@ -69,6 +69,13 @@ export class MockGateway implements PaymentGateway {
     };
   }
 
+  /** Como em uma gateway real, só encerra o que ainda está em aberto. */
+  async cancel(ref: ChargeRef): Promise<ChargeSnapshot> {
+    const charge = this.charges.get(ref.outTradeNo);
+    if (charge?.status === 'PROCESSING') charge.status = 'CANCEL';
+    return this.getCharge(ref);
+  }
+
   async simulate(ref: ChargeRef, outcome: SimulatedOutcome): Promise<ChargeSnapshot> {
     this.setStatus(ref.outTradeNo, outcome);
     return this.getCharge(ref);

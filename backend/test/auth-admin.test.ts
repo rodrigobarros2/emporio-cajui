@@ -167,7 +167,7 @@ describe('painel de pedidos', () => {
     expect(detail.status).toBe('CANCELED');
     expect(detail.customer.document).toBe('***.982.247-**');
     expect(detail.payments[0]).toMatchObject({ status: 'CANCELED', needsReview: true });
-    expect(detail.events.map((event: { outcome: string }) => event.outcome)).toEqual(['applied', 'applied', 'rejected']);
+    expect(detail.events.map((event: { outcome: string }) => event.outcome)).toEqual(['applied', 'applied', 'applied', 'rejected']);
     expect(detail.events.at(-1)).toMatchObject({ source: 'webhook', providerStatus: 'SUCCESS' });
 
     const list = (await ctx.app.inject({ method: 'GET', url: '/api/admin/orders?status=CANCELED', headers })).json();

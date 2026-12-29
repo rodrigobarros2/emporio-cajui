@@ -60,6 +60,7 @@ describe('reconciliação automática', () => {
     const { orderId, payment } = await pendingPayment(overdue(1));
     await ctx.payments.reconcile();
     expect((await read(payment.id)).status).toBe('EXPIRED');
+    expect((await ctx.gateway.getCharge(payment)).status).toBe('CANCELED'); // o código antigo deixa de valer
     expect(await orderStatus(orderId)).toBe('AWAITING_PAYMENT');
 
     const retry = await startPayment(ctx.app, orderId);
